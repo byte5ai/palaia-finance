@@ -4,7 +4,12 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [0.2.0] - unreleased
+## [0.2.0-rc1] - 2026-12-13
+
+Release candidate for the beta of the bank access at several banks: the image
+`ghcr.io/byte5ai/palaia-finance:0.2.0-rc1` carries the product registration.
+Not in palaia's catalog; bank access stays unreleased until the beta, the
+legal review of the terms and the owner's go for 0.2.0.
 
 ### Added
 

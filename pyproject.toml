@@ -1,6 +1,6 @@
 [project]
 name = "palaia-finance"
-version = "0.2.0"
+version = "0.2.0rc1"
 description = "palaia finance add-on: market data, portfolio and bank access as MCP tools."
 license = "MIT"
 requires-python = ">=3.13"

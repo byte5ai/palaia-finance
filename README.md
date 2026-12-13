@@ -110,7 +110,9 @@ See [bank setup, approval and mapping limits](docs/banking.md) and the
 only in palaia's secret settings; tools have no PIN/TAN argument. Bank texts
 are untrusted third-party content. Source/PR builds need their own secret
 `fints_product_id` and otherwise contact no bank. A bank-access release still
-requires a beta at several banks, legal review and the owner's go.
+requires a beta at several banks, legal review and the owner's go. The beta
+uses the release candidate image `ghcr.io/byte5ai/palaia-finance:0.2.0-rc1`,
+which carries the product registration; it is not in palaia's catalog.
 
 ## Services and settings
 
