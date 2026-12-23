@@ -13,7 +13,7 @@
 # and update tag and digest together. The digest is the multi-arch index, so
 # the same lines build for linux/amd64 and linux/arm64. Both stages use the
 # same image, so the virtual environment fits the runtime's Python.
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+FROM python:3.13.18-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS build
 
 # uv installs exactly the versions in uv.lock; it stays in this stage.
 RUN pip install --no-cache-dir uv==0.13.6
@@ -40,7 +40,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/palaia-finance \
     UV_PYTHON_DOWNLOADS=never
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.13.18-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jre-headless \
  && apt-get clean
