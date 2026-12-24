@@ -156,9 +156,29 @@ that should not be charged (guideline 19).
   prices to a hosted AI model counts as disclosure to a third party; with a
   local model it does not. No adapter; no confirmation is
   requested (decided 2026-12-11).
-- **Interactive Brokers** (account) [unchecked] data packages for
-  Frankfurt/Xetra and Stuttgart including Euwax. Only community MCP servers.
-  Later stage.
+- **Interactive Brokers** (account) [checked 2026-12-24, IBKR's public pages;
+  not tried with an account] IBKR runs an official remote MCP server,
+  `https://api.ibkr.com/v1/api/mcp-public`, for any MCP client. The owner signs
+  in at IBKR through OAuth; the server's metadata names the scopes `mcp.read`,
+  `mcp.write`, `mcp.orders.stage` and `mcp.orders.submit`. IBKR describes
+  account data, quotes and research on stocks, options and ETFs, and order
+  instructions the owner reviews and submits; trading without review is a
+  separate opt-in in its own account partition. Whether it answers for Eurex
+  futures and for certificates in Stuttgart is not stated.
+  - Market data per month for non-professionals: Eurex Core L1 fee waived,
+    Frankfurt/Xetra L1 16.25 EUR, Stuttgart including Euwax L1 6.50 EUR.
+    Without a subscription these exchanges are 15 minutes delayed.
+  - An individual account needs at least 500 USD in equity to subscribe and to
+    keep a subscription. After 60 days without a login to TWS, subscriptions
+    expire at the end of the month unless the owner extends them.
+  - The TWS API returns history only with a live Level 1 subscription; delayed
+    data (`reqMarketDataType(3)`) applies to quotes only. It has no history for
+    expired options, warrants and structured products, and no end-of-day data
+    for options, warrants and structured products.
+  - Decision: no IB Gateway or TWS in this add-on's container. The owner
+    connects IBKR's remote MCP server in palaia, which can sign in to such
+    servers since byte5ai/palaia#752. That connection is not tested yet;
+    grant only `mcp.read` where the sign-in offers the choice.
 - **TradingView, official MCP server** (subscription) [checked 2026-12-11]
   daily limit per plan. Two German leveraged products tested were not found.
   Allows an AI client "that you personally use" to process data "solely to
@@ -769,8 +789,8 @@ service, without a live call; the unit rules from section 7 are covered there.
    secret-only settings, a restricted hbci4java bridge, explicit portfolio
    proposals, diagnostics, protected image injection and terms of use.
    Release only after a beta at several banks, legal review and the owner's go.
-4. **Later:** price alerts, further services
-   (Interactive Brokers, exchange files if cleared).
+4. **Later:** price alerts, further services (exchange files if cleared).
+   Interactive Brokers is connected in palaia, not here (section 4).
 
 ## 11. Open questions
 

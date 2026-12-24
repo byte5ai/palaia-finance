@@ -7,6 +7,7 @@ from typing import ClassVar
 import httpx
 import pytest
 
+from palaia_finance.adapters import ALL_ADAPTERS
 from palaia_finance.adapters.base import (
     Adapter,
     AdapterError,
@@ -126,6 +127,9 @@ def test_coverage_reports_missing_credentials_and_order():
     assert by["d"]["order"] == 1 and by["a"]["order"] == 2 and by["x"]["active"] is False
     assert by["a"]["missing_credentials"] == ["a API key"] and by["a"]["ready"] is False
     assert cov["ready_services_per_tool"]["fx_convert"] == ["d"]
+    # The guidance only names services this add-on has.
+    named = {name for row in cov["which_service_for"] for name in row["services"]}
+    assert named <= set(ALL_ADAPTERS)
     app2 = _app("d,a", adapters, {"A_KEY": "secret"})
     assert app2.coverage()["data"]["ready_services_per_tool"]["fx_convert"] == ["d", "a"]
 
