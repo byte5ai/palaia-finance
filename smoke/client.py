@@ -6,6 +6,7 @@ basic:      initialize, the market data, portfolio and watchlist tools with thei
             read-only and write annotations, coverage without services, and
             one live call (fx_convert through the ECB rates) that proves
             egress and TLS work in the image.
+registration: the image contains the FinTS product registration (release builds).
 book:       create a portfolio and book a transaction (written to /data).
 persisted:  after a restart, the portfolio and its transaction are still there.
 """
@@ -39,6 +40,7 @@ READ_TOOLS = {
 WRITE_TOOLS = {
     "bank_depot_holdings",
     "bank_continue",
+    "bank_cancel",
     "portfolio_create",
     "portfolio_edit",
     "portfolio_delete",
@@ -111,6 +113,14 @@ async def basic(target, unknown: str | None = None) -> None:
         print(f"fx_convert: 100 EUR = {fx['data']['result']} USD ({fx['data']['rate_date']})")
 
 
+async def registration(target) -> None:
+    async with Client(target) as client:
+        diag = (await client.call_tool("bank_diagnostics", {})).structured_content
+        if diag["data"]["product_registration_available"] is not True:
+            fail("the image contains no FinTS product registration")
+        print("bank_diagnostics: product registration available")
+
+
 async def book(target) -> None:
     async with Client(target) as client:
         made = (
@@ -163,4 +173,5 @@ async def persisted(target) -> None:
 
 if __name__ == "__main__":
     url, check, *rest = sys.argv[1:]
-    asyncio.run({"basic": basic, "book": book, "persisted": persisted}[check](url, *rest))
+    checks = {"basic": basic, "registration": registration, "book": book, "persisted": persisted}
+    asyncio.run(checks[check](url, *rest))

@@ -15,11 +15,15 @@ READ_TOOLS = {
     "bank_sync_proposals",
     "bank_diagnostics",
 }
-WRITE_TOOLS = {"bank_depot_holdings", "bank_continue"}  # can supply prices locally
+# The first two can supply prices locally; bank_cancel ends a pending approval.
+WRITE_TOOLS = {"bank_depot_holdings", "bank_continue", "bank_cancel"}
 
 
 def register_bank_tools(server: MCPServer, service: BankService) -> None:
     read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
+    # Answered from the add-on's own data, without contacting the bank.
+    local_read = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
+    local_only = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
     local_write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
     @server.tool(annotations=read)
@@ -58,10 +62,18 @@ def register_bank_tools(server: MCPServer, service: BankService) -> None:
     async def bank_continue(session_id: str) -> dict[str, Any]:
         """Resume the SAME bank read after the owner approved it in the bank's app.
         May request another approval. Resuming a holdings fetch can supply prices
-        locally. No PIN or TAN can be supplied here. Sessions expire after 10 minutes."""
+        locally. No PIN or TAN can be supplied here. Sessions expire 10 minutes after
+        the bank's waiting time."""
         return await service.continue_(session_id)
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=local_only)
+    async def bank_cancel(bank_id: str) -> dict[str, Any]:
+        """Give up a pending app approval of this connection, so that a new read can
+        start. Only when the owner does not want to approve it or it cannot be
+        continued; a new read usually asks the owner for a new approval."""
+        return await service.cancel(bank_id)
+
+    @server.tool(annotations=local_read)
     async def bank_sync_proposals(
         bank_id: str, account_id: str, portfolio_id: int
     ) -> dict[str, Any]:
@@ -72,9 +84,10 @@ def register_bank_tools(server: MCPServer, service: BankService) -> None:
         that MT536 does not separate; review before accepting a booking."""
         return await service.proposals(bank_id, account_id, portfolio_id)
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=local_read)
     async def bank_diagnostics() -> dict[str, Any]:
-        """Beta diagnostic report: versions, operation, safe outcome and counts only.
+        """Beta diagnostic report: versions, operation, safe outcome, counts, the bank's
+        numeric FinTS return codes and the class name of an internal error.
         No PIN, product number, bank/account identifier, IBAN, name, booking text,
         endpoint, login or raw library message. No network request."""
         return service.diagnostics()

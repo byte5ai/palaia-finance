@@ -4,6 +4,47 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.0-rc2] - unreleased
+
+Findings of the bank access review, before the beta at several banks.
+
+### Added
+
+- The bank bridge follows palaia's network route: proxy address, credentials
+  and exceptions reach the Java process, and nothing falls back to a direct
+  connection.
+- `bank_cancel` gives up a pending app approval. A read that meets a pending
+  approval names the session to continue.
+- Setting `bank_unlocked`: lifts the block of a rejected PIN after the owner
+  unlocked the access at the bank and kept the PIN.
+- `bank_diagnostics` reports the bank's numeric return codes and the class
+  name of an internal error.
+- A missing TAN method is reported with the methods the bank offers.
+
+### Fixed
+
+- The bank bridge connects at all: 0.2.0-rc1 failed before every connection
+  because a library value was left unset. A test now runs the whole bridge
+  against an invented bank.
+- Amounts, IBANs, account numbers and references stay unaltered when they
+  contain the digits of the PIN or login; only free text is redacted.
+- A bank reference used for a second, different depot transaction needs
+  classification instead of being skipped.
+- A new FinTS address or login no longer proposes booked transactions again.
+- Quantity differences add up all entries of an ISIN in the portfolio.
+- Accounts listed without an account number get distinct IDs.
+- Waiting times of a bank above 120 seconds no longer end the approval.
+- `bank_accounts` names a missing TAN method or medium when only the balance
+  query fails; fund depots are not asked for a balance.
+- A rejected PIN is reported as such even when the block cannot be stored.
+- Checking the PIN block no longer stalls other tools.
+- An end date of today is accepted right after midnight German time.
+- More than 10,000 rows ask for a narrower date range.
+- Return code 3010 is explained: often an empty period, but not certainly.
+- Shutdown closes all running bank reads; failed proposals are no longer
+  recorded as `ok`; the bank is told the add-on's real version.
+- Release builds fail when the image lacks the product registration.
+
 ## [0.2.0-rc1] - 2026-12-13
 
 Release candidate for the beta of the bank access at several banks: the image

@@ -168,7 +168,7 @@ jobs:
         run: docker load -i "$RUNNER_TEMP/image/palaia-finance-${ARCH}.tar"
 
       - name: Smoke test under the supervisor's posture
-        run: smoke/smoke-test.sh palaia-finance:ci
+        run: smoke/smoke-test.sh palaia-finance:ci --require-registration
 
       - name: Summary
         if: always()

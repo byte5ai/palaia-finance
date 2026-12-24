@@ -50,6 +50,21 @@ def main():
             input="continue\ncontinue\n",
             text=True,
         )
+        # The whole bridge process against an invented bank, behind a proxy as on
+        # palaia's network route.
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--frozen",
+                "python",
+                str(ROOT / "bank-bridge/test/bank_check.py"),
+                str(work),
+            ],
+            cwd=ROOT,
+            check=True,
+            timeout=120,
+        )
     finally:
         if shutil.which("host-admin-stale"):
             subprocess.run(

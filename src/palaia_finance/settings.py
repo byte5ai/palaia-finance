@@ -55,6 +55,9 @@ PLAIN_SETTINGS: dict[str, PlainSetting] = {
     "PORTFOLIO_TOOLS": PlainSetting("boolean", True),
     "WATCHLIST_TOOLS": PlainSetting("boolean", True),
     "BANK_TOOLS": PlainSetting("boolean", True),
+    # Changed by the owner after unlocking the access at the bank with an
+    # unchanged PIN; any new value lifts the block of a rejected PIN.
+    "BANK_UNLOCKED": PlainSetting("string", ""),
     "SUPPLIED_PRICE_MAX_AGE": PlainSetting("number", 3),
     "PROVISIONAL_MATCH_DAYS": PlainSetting("number", 10),
     "JUMP_THRESHOLDS": PlainSetting("string", DEFAULT_THRESHOLDS),

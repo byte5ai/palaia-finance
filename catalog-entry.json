@@ -115,6 +115,12 @@
         "title": "Bank PINs (JSON)",
         "description": "A JSON object mapping connection IDs from bank_connections to their PINs. The PIN is stored on your palaia server so fetches can run unattended; the add-on can only read, never pay. palaia encrypts the secret store, but the encryption key lies next to the data: it protects a lost backup, not a compromised server. Your bank's conditions may prohibit unsecured electronic PIN storage. Never give a PIN to an AI or pass it in a tool call."
       },
+      "bank_unlocked": {
+        "type": "string",
+        "default": "",
+        "title": "Bank access unlocked again",
+        "description": "Only needed if your bank had locked the access and you unlocked it there without changing the PIN: enter any new value, for example today's date. The add-on then tries the stored PINs again; before that it blocks a rejected PIN, so that repeated reads cannot lock the access."
+      },
       "fints_product_id": {
         "type": "secret",
         "title": "Own FinTS product registration (optional)",

@@ -102,8 +102,9 @@ Prices carry their currency and unit; London prices in pence say so.
 | `bank_depot_holdings` | Depot positions; supplies dated bank prices locally, never overwrites holdings |
 | `bank_depot_transactions` | Depot bookings where offered, without booking into the portfolio |
 | `bank_continue` | Resume the same read after approval in the bank's app |
+| `bank_cancel` | Give up a pending approval, so that a new read can start |
 | `bank_sync_proposals` | Quantity differences and explicit booking proposals with stable external references |
-| `bank_diagnostics` | Beta report with versions, safe status and counts; no bank/person/account identifiers or secrets |
+| `bank_diagnostics` | Beta report with versions, safe status, counts and FinTS return codes; no bank/person/account identifiers or secrets |
 
 See [bank setup, approval and mapping limits](docs/banking.md) and the
 [bank-access terms of use](BANK-ACCESS-TERMS.md). Credentials and PIN belong
@@ -111,8 +112,9 @@ only in palaia's secret settings; tools have no PIN/TAN argument. Bank texts
 are untrusted third-party content. Source/PR builds need their own secret
 `fints_product_id` and otherwise contact no bank. A bank-access release still
 requires a beta at several banks, legal review and the owner's go. The beta
-uses the release candidate image `ghcr.io/byte5ai/palaia-finance:0.2.0-rc1`,
+uses a release candidate image `ghcr.io/byte5ai/palaia-finance:0.2.0-rc<n>`,
 which carries the product registration; it is not in palaia's catalog.
+0.2.0-rc1 cannot connect to any bank; the beta needs 0.2.0-rc2 or later.
 
 ## Services and settings
 

@@ -100,6 +100,72 @@ public final class BridgeTest {
     FinanceBridge.warningCodes.clear();
   }
 
+  static Konto konto(String number, String iban) {
+    Konto k = new Konto("00000000", number);
+    k.iban = iban;
+    return k;
+  }
+
+  static void identityChecks() {
+    Konto first = konto(null, "DE79000000001234567890");
+    Konto second = konto(null, "DE52000000001234567891");
+    check(!FinanceBridge.accountId(first).equals(FinanceBridge.accountId(second)),
+        "accounts listed by IBAN only have distinct ids");
+    check(FinanceBridge.accountId(konto("1234567890", null))
+            .equals(FinanceBridge.accountId(konto("1234567890", "DE79000000001234567890"))),
+        "an id with an account number does not depend on the IBAN");
+    check(FinanceBridge.sameAccount(first, konto("1234567890", first.iban)),
+        "a balance naming the number too belongs to the IBAN-only account");
+    check(!FinanceBridge.sameAccount(second, konto("1234567890", first.iban)),
+        "a balance of another IBAN does not");
+  }
+
+  static void redactionChecks() {
+    var before = FinanceBridge.request;
+    FinanceBridge.request = new HashMap<>(Map.of("pin", "12345", "user_id", "1234567890"));
+    Konto k = konto("1234567890", "DE79000000001234567890");
+    k.type = "Invented type 12345";
+    var row = FinanceBridge.account(k);
+    check(row.get("number").equals("1234567890"), "login equal to the number keeps the number");
+    check(row.get("iban").equals("DE79000000001234567890"), "IBAN stays complete");
+    check(row.get("type").equals("Invented type [redacted]"), "free text is redacted");
+    check(FinanceBridge.json(Map.of("amount", "12345.00")).contains("12345.00"),
+        "an amount containing the PIN's digits stays");
+    check(FinanceBridge.cacheValue("KInfo.KTV.number", "9912345").equals("9912345"),
+        "a cached account number stays");
+    check(!FinanceBridge.cacheValue("KInfo.name1", "echo 12345").contains("12345"),
+        "cached text is redacted");
+    FinanceBridge.request = before;
+  }
+
+  static void diagnosticChecks() {
+    FinanceBridge.failures.clear();
+    FinanceBridge.warningCodes.clear();
+    FinanceBridge.returnCodes.clear();
+    HBCIStatus s = new HBCIStatus();
+    for (String code : List.of("0020", "3060", "9010")) s.addRetVal(ret(code));
+    FinanceBridge.returns(s);
+    String json = FinanceBridge.json(FinanceBridge.failed(
+        new IllegalStateException("outer", new java.net.ConnectException("invented secret"))));
+    check(json.contains("\"return_codes\":[\"3060\",\"9010\"]"), "codes reach the report");
+    check(json.contains("\"error_class\":\"ConnectException\""), "innermost class name");
+    check(!json.contains("invented secret"), "no exception message");
+    check(!json.contains("Invented bank status"), "no bank text");
+    List<Object> many = new ArrayList<>(Collections.nCopies(FinanceBridge.MAX_ROWS, 1));
+    check(FinanceBridge.json(FinanceBridge.result(many)).contains("\"ok\""), "limit is allowed");
+    many.add(1);
+    json = FinanceBridge.json(FinanceBridge.result(many));
+    check(json.contains("too_many_rows") && !json.contains("rows\":"), "too many rows named");
+    for (String[] v : new String[][] {
+        {"0.2.0-rc1", "0.2.0"}, {"1.12.3", "1.12"}, {"", "0"}}) {
+      FinanceBridge.request.put("version", v[0]);
+      check(FinanceBridge.productVersion().equals(v[1]), "product version " + v[0]);
+    }
+    FinanceBridge.failures.clear();
+    FinanceBridge.warningCodes.clear();
+    FinanceBridge.returnCodes.clear();
+  }
+
   @SuppressWarnings("unchecked")
   static void accountChecks(HBCIHandler h) {
     List<HBCIJob> balances = new ArrayList<>();
@@ -117,9 +183,13 @@ public final class BridgeTest {
     check(!FinanceBridge.balanceEligible(cash), "explicit per-account GVs exclude balances");
     cash.allowedGVs = null;
     Konto depot = new Konto("00000000", "1234567891");
-    for (String type : List.of("30", "31", "39")) {
+    for (String type : List.of("30", "31", "39", "60", "69")) {
       depot.acctype = type;
       check(!FinanceBridge.balanceEligible(depot), "numeric depot type " + type + " excluded");
+    }
+    for (String type : List.of("1", "10", "50", "70")) {
+      depot.acctype = type;
+      check(FinanceBridge.balanceEligible(depot), "account type " + type + " has a balance");
     }
     depot.acctype = null;
     depot.type = "Invented Wertpapierdepot";
@@ -243,6 +313,9 @@ public final class BridgeTest {
       upd.setProperty("KInfo.cur", "EUR");
       p.setUPD(upd);
       returnCodeChecks();
+      identityChecks();
+      redactionChecks();
+      diagnosticChecks();
       accountChecks(h);
       for (String name : FinanceBridge.JOBS) check(h.newJob(name) != null, "read job " + name);
       for (String name : List.of("UebSEPA", "LastSEPA", "DauerSEPANew", "ChangePIN", "WPOrder")) {
@@ -420,12 +493,30 @@ public final class BridgeTest {
           () -> callback.callback(p, HBCICallback.NEED_PT_TAN, "hidden", 0, new StringBuffer()),
           "typed TAN rejected");
       check(FinanceBridge.failure().equals("approval_unsupported"), "TAN error category");
+      FinanceBridge.failures.clear();
+      blocked(
+          () ->
+              callback.callback(
+                  p, HBCICallback.NEED_PT_SECMECH, "hidden", 0,
+                  new StringBuffer("920:Invented app|942:Invented invented-pin-only")),
+          "a missing TAN method aborts");
+      String offered = FinanceBridge.json(FinanceBridge.failed(new IllegalStateException()));
+      check(offered.contains("tan_method_missing")
+              && offered.contains("{\"id\":\"920\",\"name\":\"Invented app\"}")
+              && offered.contains("{\"id\":\"942\",\"name\":\"Invented [redacted]\"}"),
+          "the offered TAN methods are returned");
+      FinanceBridge.failures.clear();
       StringBuffer approval = new StringBuffer();
       callback.callback(p, HBCICallback.NEED_PT_DECOUPLED, "never disclose this", 0, approval);
       check(approval.length() == 0, "app approval has no typed TAN");
       callback.callback(
           p, HBCICallback.NEED_PT_DECOUPLED_RETRY, "never disclose this", 0, new StringBuffer("0"));
       check(FinanceBridge.approvals == 2, "app approval resumes and can pause twice");
+      blocked(
+          () ->
+              callback.callback(
+                  p, HBCICallback.NEED_PT_DECOUPLED_RETRY, "hidden", 0, new StringBuffer("601")),
+          "a waiting time beyond the session aborts instead of sleeping");
       ByteArrayOutputStream captured = new ByteArrayOutputStream();
       PrintStream before = System.out;
       System.setOut(new PrintStream(captured));
@@ -460,7 +551,7 @@ public final class BridgeTest {
       callback.status(p, 1, new Object[] {dump});
       check(captured.size() == 0, "HKVVB and PIN dumps discarded");
       System.setOut(before);
-      String safe = FinanceBridge.json(Map.of("untrusted", dump));
+      String safe = FinanceBridge.json(Map.of("untrusted", FinanceBridge.text(dump)));
       check(
           !safe.contains(FinanceBridge.request.get("product_id")),
           "product redacted from mapped text");
