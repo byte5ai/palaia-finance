@@ -1372,24 +1372,31 @@ def test_release_smoke_test_requires_the_registration():
 
 
 @pytest.mark.parametrize(
-    ("codes", "waits", "succeeds"),
-    [([429, 503], [30, 30], True), ([404], [], False), ([429] * 4, [30, 30, 45], False)],
+    ("codes", "asked", "waits", "succeeds"),
+    [
+        ([429], ["central", "mirror"], [], True),
+        ([429, 503], ["central", "mirror", "central"], [5], True),
+        ([404], ["central"], [], False),
+        ([429] * 6, ["central", "mirror"] * 3, [5, 30], False),
+    ],
 )
-def test_throttled_library_download_is_repeated(monkeypatch, codes, waits, succeeds):
+def test_throttled_library_download_uses_the_mirror(monkeypatch, codes, asked, waits, succeeds):
     root = Path(__file__).resolve().parents[1]
-    download = runpy.run_path(str(root / "bank-bridge/prepare.py"))["download"]
-    url, left, slept = "https://repo.example/library.jar", list(codes), []
+    prepare = runpy.run_path(str(root / "bank-bridge/prepare.py"))
+    names = {prepare["CENTRAL"] + "a.jar": "central", prepare["MIRROR"] + "a.jar": "mirror"}
+    left, slept, seen = list(codes), [], []
 
-    def urlopen(*_, **__):
+    def urlopen(url, **_):
+        seen.append(names[url])
         if left:
-            raise urllib.error.HTTPError(url, left.pop(0), "", {"Retry-After": "30"}, None)
+            raise urllib.error.HTTPError(url, left.pop(0), "", {}, None)
         return io.BytesIO(b"library")
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     monkeypatch.setattr("time.sleep", slept.append)
     if succeeds:
-        assert download(url) == b"library"
+        assert prepare["download"](prepare["CENTRAL"] + "a.jar") == b"library"
     else:
         with pytest.raises(urllib.error.HTTPError):
-            download(url)
-    assert slept == waits
+            prepare["download"](prepare["CENTRAL"] + "a.jar")
+    assert (seen, slept) == (asked, waits)
