@@ -114,6 +114,22 @@ public final class BridgeTest {
     check(FinanceBridge.accountId(konto("1234567890", null))
             .equals(FinanceBridge.accountId(konto("1234567890", "DE79000000001234567890"))),
         "an id with an account number does not depend on the IBAN");
+    check(FinanceBridge.accountId(first)
+            .equals(FinanceBridge.accountId(konto("1234567890", first.iban))),
+        "an account listed by IBAN keeps its id once the bank names the number");
+    Konto padded = konto("0000004711", null);
+    for (String none : new String[] {"", "00"}) {
+      padded.subnumber = none;
+      check(FinanceBridge.accountId(padded).equals(FinanceBridge.accountId(konto("4711", null))),
+          "leading zeros and an empty subaccount do not change an id");
+    }
+    Konto sub = konto("4711", null);
+    sub.subnumber = "01";
+    check(!FinanceBridge.accountId(sub).equals(FinanceBridge.accountId(padded)),
+        "subaccounts keep distinct ids");
+    check(!FinanceBridge.accountId(konto(null, "AT001"))
+            .equals(FinanceBridge.accountId(konto(null, "AT002"))),
+        "foreign IBANs without a number have distinct ids");
     check(FinanceBridge.sameAccount(first, konto("1234567890", first.iban)),
         "a balance naming the number too belongs to the IBAN-only account");
     check(!FinanceBridge.sameAccount(second, konto("1234567890", first.iban)),

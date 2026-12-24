@@ -183,8 +183,8 @@ MIGRATIONS: tuple[str, ...] = (
         digest BLOB NOT NULL
     );
     """,
-    # 5: the value of the owner's setting bank_unlocked at the rejection; the
-    # block holds only while that setting is unchanged.
+    # 5: this connection's value in the owner's setting bank_unlocked at the
+    # rejection; the block holds until the owner enters a new one.
     """
     ALTER TABLE bank_pin_rejections ADD COLUMN unlocked TEXT NOT NULL DEFAULT '';
     """,
@@ -282,10 +282,14 @@ class Store:
     # ----------------------------------------------------------- portfolios
 
     def bank_pin_rejection(self, connection: str, unlocked: str = "") -> tuple[bytes, bytes] | None:
-        """The rejected PIN's verifier, unless the owner has unlocked since."""
+        """The rejected PIN's verifier, unless the owner has unlocked since.
+
+        Only a new value lifts the block, never a removed one.
+        """
         row = self.conn.execute(
-            "SELECT salt, digest FROM bank_pin_rejections WHERE connection = ? AND unlocked = ?",
-            (connection, unlocked),
+            "SELECT salt, digest FROM bank_pin_rejections "
+            "WHERE connection = ? AND (? = '' OR unlocked = ?)",
+            (connection, unlocked, unlocked),
         ).fetchone()
         return (row["salt"], row["digest"]) if row else None
 

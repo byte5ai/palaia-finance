@@ -50,7 +50,8 @@ ERRORS = {
         "The bank rejected the stored PIN. No further login will be attempted with it. "
         "The owner must correct the secret setting bank_pins in palaia. If the bank had "
         "locked the access and it was unlocked there with the same PIN, the owner enters "
-        "a new value in the setting bank_unlocked instead. "
+        "the connection's id and a new value in the setting bank_unlocked instead, for "
+        "example 'mybank 2026-12-24'. "
         "Never give a PIN to an AI."
     ),
     "approval_unsupported": (
@@ -125,6 +126,7 @@ class BankService:
         self.running: dict[str, Bridge] = {}
         self.rejected: dict[str, tuple[bytes, bytes]] = {}
         self.first = True
+        self.closings = 0
         self.report: dict[str, Any] = {
             "addon_version": __version__,
             "library": "hbci4java 4.1.17",
@@ -211,16 +213,18 @@ class BankService:
                 offered.append(f"{code} ({' '.join(name.split())[:80]})")
         return f" Methods the bank offers: {', '.join(offered)}." if offered else ""
 
-    @property
-    def _unlocked(self) -> str:
-        return self.settings.env.get("BANK_UNLOCKED", "").strip()
+    def _unlocked(self, c: Connection) -> str:
+        # Several connections can share a login; the block and its release are one.
+        setting = self.settings.env.get("BANK_UNLOCKED", "")
+        same = [o for o in self.config.connections.values() if o.login == c.login]
+        return ", ".join(filter(None, (o.unlock_marker(setting) for o in same)))
 
     async def _pin_verifier(self, c: Connection) -> tuple[bytes, bytes]:
         # A slow, salted verifier stays entirely inside Python and /data. Capture
         # the attempted value before yielding, including for approval continuation.
         pin = self.config.pins[c.id].encode()
-        previous = self.rejected.get(c.fingerprint) or self.portfolio.store.bank_pin_rejection(
-            c.fingerprint, self._unlocked
+        previous = self.rejected.get(c.login) or self.portfolio.store.bank_pin_rejection(
+            c.login, self._unlocked(c)
         )
         salt = previous[0] if previous else secrets.token_bytes(32)
         # In a thread: the derivation takes long enough to stall every other tool.
@@ -230,10 +234,10 @@ class BankService:
         return salt, digest
 
     def _reject_pin(self, pending: Pending) -> list[Warning_]:
-        fingerprint = pending.connection.fingerprint
-        self.rejected[fingerprint] = pending.pin_verifier
+        c = pending.connection
+        self.rejected[c.login] = pending.pin_verifier
         try:
-            self.portfolio.store.reject_bank_pin(fingerprint, *pending.pin_verifier, self._unlocked)
+            self.portfolio.store.reject_bank_pin(c.login, *pending.pin_verifier, self._unlocked(c))
         except sqlite3.Error:
             return [
                 Warning_(
@@ -324,10 +328,17 @@ class BankService:
                 fields["end"] = end.isoformat()
             # Reserve before the first await, so a parallel call sees this read.
             self.active.add(c.fingerprint)
+            closings = self.closings
             try:
                 verifier = await self._pin_verifier(c)
+                # close() cannot see this read before its bridge is in ``running``.
+                if self.closings != closings:
+                    raise BridgeError("bridge_error")
                 bridge = await Bridge.start(fields)
                 self.running[c.fingerprint] = bridge
+                if self.closings != closings:
+                    await bridge.close()
+                    raise BridgeError("bridge_error")
                 event = await bridge.receive()
                 return await self._event(Pending(bridge, c, operation, account_id, verifier), event)
             finally:
@@ -572,6 +583,20 @@ class BankService:
             and math.isclose(booked["quantity"], row["quantity"], rel_tol=1e-10, abs_tol=1e-10)
         )
 
+    @staticmethod
+    def _same_settlement(booked: dict, row: dict) -> bool:
+        """The bank's net amount against price, fees and taxes as booked."""
+        price = fifo.settlement(booked)
+        if price is None or row["amount"] is None or not row["currency"]:
+            return True
+        return booked["currency"] == row["currency"].upper() and math.isclose(
+            price,
+            abs(row["amount"]),
+            rel_tol=0,
+            # One cent, and a price per unit entered with four decimals.
+            abs_tol=0.0101 + booked["quantity"] * 0.00005,
+        )
+
     async def proposals(self, bank_id: str, account_id: str, portfolio_id: int) -> dict:
         self._begin("sync_proposals")
         try:
@@ -659,6 +684,8 @@ class BankService:
                     # another transaction, which must not vanish silently.
                     if not self._same_booking(booked, row):
                         review.append({"reason": "reused_bank_reference", "row": row})
+                    elif not self._same_settlement(booked, row):
+                        review.append({"reason": "different_settlement_amount", "row": row})
                     continue
                 price = None
                 if row["type"] in {"buy", "sell", "dividend"}:
@@ -717,6 +744,7 @@ class BankService:
         return self._out(data)
 
     async def close(self) -> None:
+        self.closings += 1
         # Closing a bridge lets its waiting read end and remove itself from these.
         for bridge in list(self.running.values()):
             await bridge.close()

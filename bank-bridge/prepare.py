@@ -10,6 +10,8 @@ import hashlib
 import json
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -102,13 +104,26 @@ def minimize(source: Path, target: Path) -> None:
             dst.writestr(name, data)
 
 
+def download(url: str) -> bytes:
+    """Maven Central throttles shared build hosts for a moment (429) or is briefly down."""
+    for wait in (5, 15, 45, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - pinned HTTPS
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if wait is None or (exc.code != 429 and exc.code < 500):
+                raise
+            asked = exc.headers.get("Retry-After", "")
+            time.sleep(min(120, max(wait, int(asked) if asked.isdecimal() else 0)))
+    raise AssertionError("unreachable")
+
+
 def main() -> None:
     target = Path(sys.argv[1])
     target.mkdir(parents=True, exist_ok=True)
     for item in json.loads(Path(__file__).with_name("dependencies.json").read_text()):
         url = item["url"]
-        with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - pinned HTTPS
-            data = response.read()
+        data = download(url)
         if hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise SystemExit("Maven artifact checksum mismatch")
         name = url.rsplit("/", 1)[-1]
