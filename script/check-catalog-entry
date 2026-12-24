@@ -113,11 +113,14 @@ def services_problems(services: dict, properties: dict) -> list[str]:
             problems.append(f"the service {value} needs a title and a description")
         adapter = ALL_ADAPTERS.get(value)
         keys = [c.env.lower() for c in adapter.credentials] if adapter else []
+        # One key is named as a string, several as a list; the form shows them in this order.
+        expected = keys if len(keys) > 1 else (keys[0] if keys else None)
         secret = option.get("secret")
-        if (secret not in keys) if keys else (secret is not None):
-            problems.append(f"the service {value} names the key {secret!r}, not one of {keys}")
-        if secret is not None and properties.get(secret, {}).get("type") != "secret":
-            problems.append(f"the service {value} names {secret!r}, which is no secret setting")
+        if secret != expected:
+            problems.append(f"the service {value} names the key {secret!r}, not {expected!r}")
+        for name in secret if isinstance(secret, list) else [secret] if secret else []:
+            if properties.get(name, {}).get("type") != "secret":
+                problems.append(f"the service {value} names {name!r}, which is no secret setting")
     for value in str(services.get("default", "")).split(","):
         if value.strip() not in values:
             problems.append(f"the services default holds {value.strip()!r}, which is no option")
