@@ -1,8 +1,8 @@
 # Plan: the palaia finance add-on
 
-Status, 2026-12-12: deliveries 1 (market data) and 2 (portfolio, supplied
+Status, 2026-12-24: deliveries 1 (market data) and 2 (portfolio, supplied
 prices, watchlists) of section 10 are built and released in 0.1.0; delivery 3
-(bank access, section 8) is offered as a beta in the 0.2.0 release candidates
+(bank access, section 8) is released as a beta in 0.2.0
 (owner's decision, 2026-12-24: no tests at real banks are possible beforehand);
 the legal review is open. Not legal advice. **[checked]** means the
 provider's terms or documentation were read on the date given, between
@@ -697,9 +697,9 @@ least because it holds the owner's memory with sensitive content.
   included in the wheel; CI/fork builds receive no resource/registration.
   The two XOR halves are reversible, matching the documented visibility
   limit. A new registration requires a new version, invalidating build
-  inputs; release and CI caches have separate scopes. No release/tag in
-  this delivery. Terms are drafted in `BANK-ACCESS-TERMS.md`, linked from
-  README; legal review and owner go remain gates for 0.2.0 itself.
+  inputs; release and CI caches have separate scopes. Terms are drafted in
+  `BANK-ACCESS-TERMS.md`, linked from README; 0.2.0 is released on the
+  owner's go (2026-12-24) with their legal review open.
 
 ## 9. Architecture
 
@@ -786,10 +786,10 @@ service, without a live call; the unit rules from section 7 are covered there.
    Adapters in this delivery: all [checked] ones that meet the admission
    rules; the others once their terms are checked.
 2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete.
-3. **Bank access:** section 8, a beta in the 0.2.0 release candidates, with
+3. **Bank access:** section 8, released as a beta in 0.2.0, with
    secret-only settings, a restricted hbci4java bridge, explicit portfolio
    proposals, diagnostics, protected image injection and terms of use.
-   0.2.0 itself follows on the owner's go; the legal review is open.
+   The legal review is open.
 4. **Later:** price alerts, further services (exchange files if cleared).
    Interactive Brokers is connected in palaia, not here (section 4).
 
