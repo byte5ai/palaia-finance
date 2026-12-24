@@ -5,7 +5,7 @@ description = "palaia finance add-on: market data, portfolio and bank access as 
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
-    "mcp==2.3.0",
+    "mcp==2.4.0",
     "httpx==0.29.0",
     "pydantic==2.14.4",
 ]
@@ -17,7 +17,7 @@ palaia-finance = "palaia_finance.server:main"
 dev = [
     "pytest==9.2.0",
     "respx==0.23.1",
-    "ruff==0.17.6",
+    "ruff==0.17.8",
 ]
 
 [build-system]
