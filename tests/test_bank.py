@@ -1227,7 +1227,7 @@ async def test_new_endpoint_or_login_proposes_no_booked_transaction(tmp_path, mo
 
 @pytest.mark.anyio
 async def test_account_named_with_a_subaccount_later_keeps_its_bookings(app, monkeypatch):
-    iban, new, other = "DE79000000001234567890", "b" * 24, "c" * 24
+    iban, new = "DE79000000001234567890", "b" * 24
 
     async def listed(*account_ids):
         rows = [{"account_id": a, "iban": iban} for a in account_ids]
@@ -1246,9 +1246,22 @@ async def test_account_named_with_a_subaccount_later_keeps_its_bookings(app, mon
     await listed(new)
     assert await proposals(new) == 0
     assert iban not in str(app.portfolio.store._all("SELECT * FROM bank_accounts"))
-    # Two accounts in one listing are distinct, whatever their IBAN.
-    await listed(ACCOUNT, other)
-    assert await proposals(other) == 1
+    assert await proposals(ACCOUNT) == 0
+
+
+@pytest.mark.anyio
+async def test_accounts_once_listed_together_stay_distinct(app, monkeypatch):
+    iban, other = "DE79000000001234567890", "c" * 24
+    # The second listing no longer names the first account.
+    for account_ids in ([ACCOUNT, other], [other]):
+        rows = [{"account_id": a, "iban": iban} for a in account_ids]
+        peer(monkeypatch, [{"status": "ok", "rows": rows}])
+        await app.bank.fetch("accounts", "example")
+    await _booked(app, monkeypatch)
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+    await app.bank.fetch("depot_transactions", "example", other)
+    data = (await app.bank.proposals("example", other, 1))["data"]
+    assert len(data["booking_proposals"]) == 1
 
 
 @pytest.mark.anyio

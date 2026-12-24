@@ -660,7 +660,7 @@ class BankService:
                     )
         if transactions:
             ref_counts = Counter(row["reference"] for row in transactions["data"]["rows"])
-            former = store.former_bank_account_ids(c.blz, account_id)
+            other_ids = store.other_bank_account_ids(c.blz, account_id)
             for row in transactions["data"]["rows"]:
                 ref = row["reference"]
                 if (
@@ -689,9 +689,9 @@ class BankService:
                     portfolio_id,
                     self._reference(c.fingerprint, account_id, ref),
                 )
-                for old in former:
+                for other in other_ids:
                     booked = booked or store.transaction_by_ref(
-                        portfolio_id, self._reference(c.blz, old, ref)
+                        portfolio_id, self._reference(c.blz, other, ref)
                     )
                 if booked:
                     # Some banks number per statement: the same reference can name

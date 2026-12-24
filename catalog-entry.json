@@ -212,13 +212,13 @@
               "description": "Kurse und Tagesschlusskurse fast aller Coins. Ohne Schlüssel nur für gelegentliche Abfragen; ein kostenloser Demo-Schlüssel wird empfohlen."
             },
             "eodhd": {
-              "description": "Kurse und Verläufe von Aktien und ETFs in Deutschland, Europa und den USA. Braucht einen Schlüssel: kostenlos für 20 Abfragen am Tag, bezahlt ab 19,99 USD im Monat."
+              "description": "Kurse und Verläufe von Aktien und ETFs in Deutschland, Europa und den USA. Braucht einen Schlüssel: kostenlos für 20 Abfragen am Tag, kostenpflichtig ab 19,99 USD im Monat."
             },
             "massive": {
               "description": "Schlusskurse und Verläufe von Aktien und ETFs, nur USA. Braucht einen Schlüssel; es gibt einen kostenlosen Tarif."
             },
             "alphavantage": {
-              "description": "Tagesschlusskurse und Tagesverläufe von Aktien und ETFs, für wenige Kurse am Tag. Braucht einen Schlüssel; es gibt einen kostenlosen."
+              "description": "Tagesschlusskurse und historische Tageskurse von Aktien und ETFs, für wenige Kurse am Tag. Braucht einen Schlüssel; es gibt einen kostenlosen."
             },
             "cointracking": {
               "description": "Dein eigenes CoinTracking-Portfolio. Braucht einen Schlüssel und sein Geheimnis, das du bei den übrigen Einstellungen einträgst."
@@ -239,15 +239,15 @@
         },
         "supplied_price_max_age": {
           "title": "Alter, ab dem ein nachgetragener Kurs als veraltet gilt (Handelstage)",
-          "description": "Ein Kurs, den deine KI oder deine Bank geliefert hat und kein Kursdienst, gilt nach so vielen Handelstagen als veraltet (Montag bis Freitag; Börsenfeiertage sind nicht bekannt). Summen, die ihn enthalten, werden als unvollständig gekennzeichnet."
+          "description": "Ein Kurs, der von deiner KI oder deiner Bank stammt und nicht von einem Kursdienst, gilt nach so vielen Handelstagen als veraltet (Montag bis Freitag; Börsenfeiertage sind nicht bekannt). Summen, die ihn enthalten, werden als unvollständig gekennzeichnet."
         },
         "provisional_match_days": {
           "title": "Tage für den Ersatz einer vorläufigen Transaktion",
-          "description": "Eine Buchung mit externer Referenz (etwa einer Bestätigungsnummer) ersetzt die eine vorläufige Transaktion im selben Portfolio mit gleichem Wertpapier, gleicher Art und gleicher Stückzahl, deren Datum höchstens so viele Tage abweicht."
+          "description": "Eine Buchung mit externer Referenz (etwa einer Bestätigungsnummer) ersetzt die eine vorläufige Transaktion im selben Portfolio mit gleichem Instrument, gleicher Transaktionsart und gleicher Menge, deren Datum höchstens so viele Tage abweicht."
         },
         "jump_thresholds": {
           "title": "Schwellen für Kurssprünge (Prozent)",
-          "description": "Weicht ein Bewertungskurs um mehr als diesen Wert von seinem Vergleichswert ab (Schlusskurs des Vortags, letzter Bewertungskurs oder letzter Transaktionskurs), wird er gekennzeichnet und zählt bis zur Bestätigung nicht in Summen. Eine bloße Zahl gilt für alle Arten; „<Art> <Prozent>“ gilt für eine Art (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
+          "description": "Weicht ein Bewertungskurs um mehr als diesen Wert von seinem Vergleichswert ab (Schlusskurs des Vortags, letzter Bewertungskurs oder letzter Transaktionskurs), wird er gekennzeichnet und wird bis zur Bestätigung bei der Summenbildung nicht berücksichtigt. Eine bloße Zahl gilt für alle Arten; „<Art> <Prozent>“ gilt für eine Art (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
         },
         "eodhd_api_key": {
           "title": "EODHD-API-Schlüssel",
@@ -259,7 +259,7 @@
         },
         "alphavantage_api_key": {
           "title": "Alpha-Vantage-API-Schlüssel",
-          "description": "Für den Dienst Alpha Vantage. Nur zur persönlichen, nicht kommerziellen Nutzung: Die Daten sind nur für dich, nicht für ein Unternehmen oder andere, und nicht, wenn du für einen Finanzberater, eine Bank, einen Broker oder Vermögensverwalter arbeitest oder mit ihnen verbunden bist. Der kostenlose Schlüssel erlaubt 25 Abfragen am Tag (eine Suche, ein Kurs oder ein Tagesverlauf kostet je 1 Abfrage); das reicht für einige Kurse, aber nicht für ein Portfolio mit ein paar Dutzend Positionen. Kurse sind Tagesschlusskurse, der Verlauf umfasst die letzten 100 Handelstage. Premium-Tarife heben das Tageslimit auf."
+          "description": "Für den Dienst Alpha Vantage. Nur zur persönlichen, nicht kommerziellen Nutzung: Die Daten sind nur für dich, nicht für ein Unternehmen oder andere, und nicht, wenn du für einen Finanzberater, eine Bank, einen Broker oder Vermögensverwalter arbeitest oder mit ihnen verbunden bist. Der kostenlose Schlüssel erlaubt 25 Abfragen am Tag (eine Suche, ein Kurs oder eine Abfrage historischer Tageskurse kostet je 1 Abfrage); das reicht für einige Kurse, aber nicht für ein Portfolio mit ein paar Dutzend Positionen. Kurse sind Tagesschlusskurse, der Verlauf umfasst die letzten 100 Handelstage. Premium-Tarife heben das Tageslimit auf."
         },
         "coinmarketcap_api_key": {
           "title": "CoinMarketCap-API-Schlüssel (optional)",
@@ -267,11 +267,11 @@
         },
         "coingecko_api_key": {
           "title": "CoinGecko-Demo-API-Schlüssel (optional)",
-          "description": "Für den Dienst CoinGecko. Ohne Schlüssel nutzt er CoinGeckos schlüssellose API, die zum Testen gedacht ist: etwa 5 Abfragen pro Minute, geteilt für den ganzen Server, nicht für regelmäßige Abfragen. Der kostenlose Demo-Schlüssel erlaubt 10.000 Abfragen im Monat und 100 pro Minute. Jedes Ergebnis trägt die Zeile „Powered by Coingecko“, die mit den Daten angezeigt werden muss; CoinGecko-Daten dürfen nicht gespeichert werden. Verlauf: Tagesschlusskurse der letzten 365 Tage."
+          "description": "Für den Dienst CoinGecko. Ohne Schlüssel nutzt er CoinGeckos schlüssellose API, die zum Testen gedacht ist: insgesamt etwa 5 Abfragen pro Minute für den gesamten Server, nicht für regelmäßige Abfragen. Der kostenlose Demo-Schlüssel erlaubt 10.000 Abfragen im Monat und 100 pro Minute. Jedes Ergebnis trägt die Zeile „Powered by Coingecko“, die mit den Daten angezeigt werden muss; CoinGecko-Daten dürfen nicht gespeichert werden. Verlauf: Tagesschlusskurse der letzten 365 Tage."
         },
         "cointracking_api_key": {
           "title": "CoinTracking-API-Schlüssel",
-          "description": "Für den Dienst CoinTracking: liest dein eigenes CoinTracking-Portfolio. Braucht den PRO-Tarif oder höher. CoinTracking erlaubt 20 Abfragen pro Stunde (UNLIMITED: 60) und sperrt das Konto darüber; das Add-on bleibt bei 20 pro Stunde."
+          "description": "Für den Dienst CoinTracking: liest dein eigenes CoinTracking-Portfolio. Braucht den PRO-Tarif oder höher. CoinTracking erlaubt 20 Abfragen pro Stunde (UNLIMITED: 60) und sperrt das Konto bei Überschreitung dieses Limits; das Add-on bleibt bei 20 pro Stunde."
         },
         "cointracking_api_secret": {
           "title": "CoinTracking-API-Geheimnis",
@@ -283,11 +283,11 @@
         },
         "bank_tools": {
           "title": "Bankzugriff",
-          "description": "Deine KI-Apps können Salden, Umsätze und Depots der unten eingetragenen Banken lesen, aber nie überweisen oder handeln. Depotkurse können im Portfolio Kurse nachtragen; Bestände und Buchungen ändern sich nur, wenn du es willst. Lies vorher die Bedingungen in BANK-ACCESS-TERMS.md im Repository des Add-ons."
+          "description": "Deine KI-Apps können Salden, Umsätze und Depots der unten eingetragenen Banken lesen, aber nie überweisen oder handeln. Fehlende Kurse im Portfolio können mit Depotkursen ergänzt werden; Bestände und Buchungen ändern sich nur, wenn du es willst. Lies vorher die Bedingungen in BANK-ACCESS-TERMS.md im Repository des Add-ons."
         },
         "bank_connections": {
           "title": "Bankverbindungen (JSON)",
-          "description": "Beta: Der rein lesende Bankzugriff wurde bisher nur mit einer erfundenen Bank getestet, noch nicht mit einer echten. Eine JSON-Liste der Verbindungen, jede mit id, label, blz, url (der HTTPS-FinTS-Adresse der Bank), user_id und optional customer_id, tan_method (Code der Freigabe in der Banking-App) und tan_media. Mehrere Banken sind möglich. Beispiel: [{\"id\":\"example\",\"label\":\"Beispielbank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Zugangsdaten gehören nur in diese Einstellungen, nie in eine Unterhaltung mit einer KI. Siehe docs/banking.md."
+          "description": "Beta: Der rein lesende Bankzugriff wurde bisher nur mit einer erfundenen Bank getestet, noch nicht mit einer echten. Eine JSON-Liste der Verbindungen, jede mit id, label, blz, url (der HTTPS-FinTS-Adresse der Bank), user_id und optional customer_id, tan_method (Verfahrenscode für die entkoppelte Freigabe per Banking-App) und tan_media. Mehrere Banken sind möglich. Beispiel: [{\"id\":\"example\",\"label\":\"Beispielbank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Zugangsdaten gehören nur in diese Einstellungen, nie in eine Unterhaltung mit einer KI. Siehe docs/banking.md."
         },
         "bank_pins": {
           "title": "Bank-PINs (JSON)",
@@ -299,13 +299,13 @@
         },
         "fints_product_id": {
           "title": "Eigene FinTS-Produktregistrierung (optional)",
-          "description": "Deine eigene 25-stellige Produktregistrierungsnummer von fints.org. Sie ersetzt die Nummer in den offiziellen, unveränderten Images. Nötig für eigene Builds, Forks und den Betrieb für andere. Ohne eine der beiden Registrierungen wird keine Bank kontaktiert. Siehe BANK-ACCESS-TERMS.md."
+          "description": "Deine eigene 25-stellige Produktregistrierungsnummer von fints.org. Sie ersetzt die Nummer in den offiziellen, unveränderten Images. Nötig für Builds aus dem Quellcode, Forks und den Betrieb für andere. Ohne eine der beiden Registrierungen wird keine Bank kontaktiert. Siehe BANK-ACCESS-TERMS.md."
         }
       }
     },
     "es": {
       "name": "Finanzas",
-      "one_liner": "Precios de acciones, fondos, divisas y monedas, tu propia cartera y tus listas de seguimiento, y una vista de solo lectura de tus cuentas y depósitos de valores en bancos alemanes, para tus apps de IA.",
+      "one_liner": "Precios de acciones, fondos, divisas y criptomonedas, tu propia cartera y tus listas de seguimiento, y una vista de solo lectura de tus cuentas y depósitos de valores en bancos alemanes, para tus apps de IA.",
       "data_note": "tu cartera, tus listas de seguimiento y lo último que leyó de tu banco",
       "config": {
         "services": {
@@ -319,13 +319,13 @@
               "description": "Encuentra acciones y ETF por nombre, ISIN o WKN; no da precios. Funciona sin clave; una clave gratuita permite más consultas."
             },
             "kraken": {
-              "description": "Precios e historial de las monedas que se negocian en Kraken. Sin clave."
+              "description": "Precios e historial de las criptomonedas que se negocian en Kraken. Sin clave."
             },
             "coinmarketcap": {
-              "description": "Precios de casi todas las monedas. Funciona sin clave, y mejor con ella."
+              "description": "Precios de casi todas las criptomonedas. Funciona sin clave, y mejor con ella."
             },
             "coingecko": {
-              "description": "Precios y cierres diarios de casi todas las monedas. Sin clave, solo para consultas ocasionales; se recomienda una clave Demo gratuita."
+              "description": "Precios y cierres diarios de casi todas las criptomonedas. Sin clave, solo para consultas ocasionales; se recomienda una clave Demo gratuita."
             },
             "eodhd": {
               "description": "Precios e historial de acciones y ETF de Alemania, Europa y EE. UU. Necesita una clave: gratis para 20 consultas al día, de pago desde 19,99 USD al mes."
@@ -351,7 +351,7 @@
         },
         "watchlist_tools": {
           "title": "Listas de seguimiento",
-          "description": "Tus apps de IA pueden llevar listas de los valores y monedas que sigues. Se guardan en tu servidor palaia y se conservan al desactivar esto."
+          "description": "Tus apps de IA pueden llevar listas de los valores y criptomonedas que sigues. Se guardan en tu servidor palaia y se conservan al desactivar esto."
         },
         "supplied_price_max_age": {
           "title": "Antigüedad a partir de la cual un precio aportado se considera desactualizado (días de negociación)",
@@ -359,11 +359,11 @@
         },
         "provisional_match_days": {
           "title": "Días para sustituir una operación provisional",
-          "description": "Un registro con referencia externa (por ejemplo, un número de confirmación) sustituye a la única operación provisional de la misma cartera con el mismo valor, tipo y cantidad cuya fecha difiera como mucho en este número de días."
+          "description": "Un registro con referencia externa (por ejemplo, un número de confirmación) sustituye a la única operación provisional de la misma cartera con el mismo instrumento, el mismo tipo de operación y la misma cantidad cuya fecha difiera como mucho en este número de días."
         },
         "jump_thresholds": {
           "title": "Umbrales de salto de precio (porcentaje)",
-          "description": "Un precio de valoración que difiere más que esto de su valor de referencia (cierre anterior, último precio de valoración o precio de la última operación) se marca y queda fuera de los totales hasta que se confirme. Un número solo se aplica a todos los tipos; «<tipo> <porcentaje>» se aplica a uno (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
+          "description": "Un precio de valoración que se desvía de su valor de referencia en más del porcentaje indicado (cierre anterior, último precio de valoración o precio de la última operación) se marca y queda fuera de los totales hasta que se confirme. Un número sin especificar el tipo se aplica a todos los tipos de instrumento; «<tipo> <porcentaje>» se aplica a uno (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
         },
         "eodhd_api_key": {
           "title": "Clave API de EODHD",
@@ -371,7 +371,7 @@
         },
         "massive_api_key": {
           "title": "Clave API de Massive",
-          "description": "Para el servicio Massive (solo acciones y ETF de EE. UU.). Solo para uso personal y no comercial, con condición de usuario no profesional: los datos y resultados son solo para ti, y la clave no se puede compartir. Tu proveedor de IA no debe entrenar con tus conversaciones; desactívalo en tu app de IA. El plan gratuito Stocks Basic permite 5 consultas por minuto, datos de cierre desde las 20:15, hora de Nueva York, y dos años de historial; los planes de pago empiezan en 29 USD al mes sin límite de consultas."
+          "description": "Para el servicio Massive (solo acciones y ETF de EE. UU.). Solo para uso personal y no comercial, con condición de usuario no profesional: los datos y resultados son solo para ti, y la clave no se puede compartir. Tu proveedor de IA no debe usar tus conversaciones para entrenar sus modelos; desactívalo en tu app de IA. El plan gratuito Stocks Basic permite 5 consultas por minuto, datos de cierre desde las 20:15, hora de Nueva York, y dos años de historial; los planes de pago empiezan en 29 USD al mes sin límite de consultas."
         },
         "alphavantage_api_key": {
           "title": "Clave API de Alpha Vantage",
@@ -403,7 +403,7 @@
         },
         "bank_connections": {
           "title": "Conexiones bancarias (JSON)",
-          "description": "Beta: este acceso bancario de solo lectura se ha probado únicamente con un banco inventado, todavía no con uno real. Una lista JSON de conexiones, cada una con id, label, blz, url (la dirección FinTS HTTPS del banco), user_id y, opcionalmente, customer_id, tan_method (código de la aprobación en la app del banco) y tan_media. Se admiten varios bancos. Ejemplo: [{\"id\":\"example\",\"label\":\"Banco de ejemplo\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Los datos de acceso van solo en estos ajustes, nunca en una conversación con una IA. Consulta docs/banking.md."
+          "description": "Beta: este acceso bancario de solo lectura se ha probado únicamente con un banco inventado, todavía no con uno real. Una lista JSON de conexiones, cada una con id, label, blz, url (la dirección FinTS HTTPS del banco), user_id y, opcionalmente, customer_id, tan_method (código del método de autorización desacoplada mediante la app del banco) y tan_media. Se admiten varios bancos. Ejemplo: [{\"id\":\"example\",\"label\":\"Banco de ejemplo\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Los datos de acceso van solo en estos ajustes, nunca en una conversación con una IA. Consulta docs/banking.md."
         },
         "bank_pins": {
           "title": "PIN bancarios (JSON)",
@@ -415,18 +415,18 @@
         },
         "fints_product_id": {
           "title": "Registro de producto FinTS propio (opcional)",
-          "description": "Tu propio número de registro de producto de 25 caracteres de fints.org. Sustituye al número incluido en las imágenes oficiales sin modificar. Es necesario para compilaciones propias, forks y para alojarlo para otros. Sin ninguno de los dos registros no se contacta con ningún banco. Consulta BANK-ACCESS-TERMS.md."
+          "description": "Tu propio número de registro de producto de 25 caracteres de fints.org. Sustituye al número incluido en las imágenes oficiales sin modificar. Es necesario para compilaciones a partir del código fuente, forks y alojamiento para terceros. Sin ninguno de los dos registros no se contacta con ningún banco. Consulta BANK-ACCESS-TERMS.md."
         }
       }
     },
     "fr": {
       "name": "Finances",
-      "one_liner": "Cours d'actions, de fonds, de devises et de cryptomonnaies, ton propre portefeuille et tes listes de suivi, et un accès en lecture seule à tes comptes et dépôts-titres dans des banques allemandes, pour tes apps d'IA.",
+      "one_liner": "Cours d'actions, de fonds, de devises et de cryptomonnaies, ton propre portefeuille et tes listes de suivi, et un accès en lecture seule à tes comptes et comptes-titres dans des banques allemandes, pour tes apps d'IA.",
       "data_note": "ton portefeuille, tes listes de suivi et ce qu'il a lu en dernier auprès de ta banque",
       "config": {
         "services": {
           "title": "Services de données de marché",
-          "description": "Où le module trouve les cours, dans cet ordre. Les services cochés au départ n'ont pas besoin de clé et couvrent les taux de change, les cryptomonnaies et la recherche d'actions et de fonds par nom, ISIN ou WKN, mais pas les cours d'actions ni d'ETF. Pour ceux-ci, coche un service avec clé : EODHD pour l'Allemagne et l'Europe ; Massive, EODHD ou Alpha Vantage pour les États-Unis. Aucun service ne couvre les options et futures Eurex ni les certificats, warrants et knock-outs allemands ; ton IA ou le dépôt-titres de ta banque peut fournir ces cours.",
+          "description": "Où le module trouve les cours, dans cet ordre. Les services cochés au départ n'ont pas besoin de clé et couvrent les taux de change, les cryptomonnaies et la recherche d'actions et de fonds par nom, ISIN ou WKN, mais pas les cours d'actions ni d'ETF. Pour ceux-ci, coche un service avec clé : EODHD pour l'Allemagne et l'Europe ; Massive, EODHD ou Alpha Vantage pour les États-Unis. Aucun service ne couvre les options et futures Eurex ni les certificats, warrants et knock-outs allemands ; ton IA ou ton compte-titres auprès de ta banque peut fournir ces cours.",
           "options": {
             "frankfurter": {
               "description": "Taux de change de la Banque centrale européenne. Sans clé."
@@ -459,7 +459,7 @@
         },
         "market_data_tools": {
           "title": "Données de marché",
-          "description": "Tes apps d'IA peuvent consulter cours, historiques, indicateurs et taux de change. Désactive pour raccourcir leur liste d'outils ; le portefeuille reçoit toujours ses cours."
+          "description": "Tes apps d'IA peuvent consulter cours, historiques, indicateurs et taux de change. Désactive cette option pour raccourcir leur liste d'outils ; le portefeuille reçoit toujours ses cours."
         },
         "portfolio_tools": {
           "title": "Portefeuille",
@@ -475,11 +475,11 @@
         },
         "provisional_match_days": {
           "title": "Jours pour remplacer une transaction provisoire",
-          "description": "Une écriture avec une référence externe (par exemple un numéro de confirmation) remplace l'unique transaction provisoire du même portefeuille portant sur le même titre, le même type et la même quantité, dont la date diffère au plus de ce nombre de jours."
+          "description": "Une écriture avec une référence externe (par exemple un numéro de confirmation) remplace l'unique transaction provisoire du même portefeuille portant sur le même instrument et la même quantité et correspondant au même type d'opération, dont la date diffère au plus de ce nombre de jours."
         },
         "jump_thresholds": {
           "title": "Seuils de saut de cours (pourcentage)",
-          "description": "Un cours de valorisation qui s'écarte davantage de sa valeur de référence (clôture précédente, dernier cours de valorisation ou cours de la dernière transaction) est signalé et exclu des totaux jusqu'à confirmation. Un nombre seul vaut pour tous les types ; « <type> <pourcentage> » vaut pour un type (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
+          "description": "Un cours de valorisation qui s'écarte de plus du pourcentage indiqué de sa valeur de référence (clôture précédente, dernier cours de valorisation ou cours de la dernière transaction) est signalé et exclu des totaux jusqu'à confirmation. Un nombre seul vaut pour tous les types ; « <type> <pourcentage> » vaut pour un type (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
         },
         "eodhd_api_key": {
           "title": "Clé API EODHD",
@@ -487,7 +487,7 @@
         },
         "massive_api_key": {
           "title": "Clé API Massive",
-          "description": "Pour le service Massive (actions et ETF américains seulement). Usage personnel et non commercial uniquement, avec un statut non professionnel : les données et résultats sont pour toi seul, et la clé ne doit pas être partagée. Ton fournisseur d'IA ne doit pas s'entraîner sur tes conversations ; désactive cela dans ton app d'IA. L'offre gratuite Stocks Basic permet 5 requêtes par minute, des données de clôture à partir de 20 h 15, heure de New York, et deux ans d'historique ; les offres payantes commencent à 29 USD par mois, sans limite de requêtes."
+          "description": "Pour le service Massive (actions et ETF américains seulement). Usage personnel et non commercial uniquement, avec un statut non professionnel : les données et résultats sont pour toi seul, et la clé ne doit pas être partagée. Ton fournisseur d'IA ne doit pas utiliser tes conversations pour entraîner ses modèles ; désactive cela dans ton app d'IA. L'offre gratuite Stocks Basic permet 5 requêtes par minute, des données de clôture à partir de 20 h 15, heure de New York, et deux ans d'historique ; les offres payantes commencent à 29 USD par mois, sans limite de requêtes."
         },
         "alphavantage_api_key": {
           "title": "Clé API Alpha Vantage",
@@ -515,11 +515,11 @@
         },
         "bank_tools": {
           "title": "Accès bancaire",
-          "description": "Tes apps d'IA peuvent lire les soldes, opérations et dépôts-titres des banques indiquées ci-dessous, mais jamais faire de virement ni passer d'ordre. Les cours du dépôt peuvent compléter ceux du portefeuille ; positions et écritures ne changent que si tu le veux. Lis d'abord les conditions dans BANK-ACCESS-TERMS.md, dans le dépôt du module."
+          "description": "Tes apps d'IA peuvent lire les soldes, opérations et comptes-titres des banques indiquées ci-dessous, mais jamais faire de virement ni passer d'ordre. Les cours du compte-titres peuvent compléter ceux du portefeuille ; positions et écritures ne changent que si tu le veux. Lis d'abord les conditions dans BANK-ACCESS-TERMS.md, dans le dépôt du module."
         },
         "bank_connections": {
           "title": "Connexions bancaires (JSON)",
-          "description": "Bêta : cet accès bancaire en lecture seule n'a été testé qu'avec une banque fictive, pas encore avec une vraie. Une liste JSON de connexions, chacune avec id, label, blz, url (l'adresse FinTS HTTPS de la banque), user_id et, en option, customer_id, tan_method (code de la validation dans l'app de la banque) et tan_media. Plusieurs banques sont possibles. Exemple : [{\"id\":\"example\",\"label\":\"Banque exemple\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Les identifiants vont uniquement dans ces réglages, jamais dans une conversation avec une IA. Voir docs/banking.md."
+          "description": "Bêta : cet accès bancaire en lecture seule n'a été testé qu'avec une banque fictive, pas encore avec une vraie. Une liste JSON de connexions, chacune avec id, label, blz, url (l'adresse FinTS HTTPS de la banque), user_id et, en option, customer_id, tan_method (code de la méthode de validation découplée via l'app de la banque) et tan_media. Plusieurs banques sont possibles. Exemple : [{\"id\":\"example\",\"label\":\"Banque exemple\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Les identifiants vont uniquement dans ces réglages, jamais dans une conversation avec une IA. Voir docs/banking.md."
         },
         "bank_pins": {
           "title": "Codes PIN bancaires (JSON)",
@@ -531,14 +531,14 @@
         },
         "fints_product_id": {
           "title": "Enregistrement de produit FinTS personnel (facultatif)",
-          "description": "Ton propre numéro d'enregistrement de produit à 25 caractères de fints.org. Il remplace le numéro contenu dans les images officielles non modifiées. Nécessaire pour les builds personnels, les forks et l'hébergement pour d'autres. Sans l'un des deux enregistrements, aucune banque n'est contactée. Voir BANK-ACCESS-TERMS.md."
+          "description": "Ton propre numéro d'enregistrement de produit à 25 caractères de fints.org. Il remplace le numéro contenu dans les images officielles non modifiées. Nécessaire pour les compilations à partir du code source, les forks et l'hébergement pour d'autres. Sans l'un des deux enregistrements, aucune banque n'est contactée. Voir BANK-ACCESS-TERMS.md."
         }
       }
     },
     "it": {
       "name": "Finanza",
       "one_liner": "Prezzi di azioni, fondi, valute e criptovalute, il tuo portafoglio e le tue liste di titoli da seguire, e un accesso in sola lettura ai tuoi conti e depositi titoli presso banche tedesche, per le tue app di AI.",
-      "data_note": "il tuo portafoglio, le tue liste di titoli da seguire e gli ultimi dati letti dalla tua banca",
+      "data_note": "il tuo portafoglio, le tue liste di titoli da seguire e gli ultimi dati che il componente ha recuperato dalla tua banca",
       "config": {
         "services": {
           "title": "Servizi di dati di mercato",
@@ -566,7 +566,7 @@
               "description": "Prezzi di chiusura e storico di azioni ed ETF, solo Stati Uniti. Richiede una chiave; c'è un piano gratuito."
             },
             "alphavantage": {
-              "description": "Prezzi di chiusura e storico giornaliero di azioni ed ETF, per pochi prezzi al giorno. Richiede una chiave; ce n'è una gratuita."
+              "description": "Prezzi di chiusura e storico giornaliero di azioni ed ETF, per poche quotazioni al giorno. Richiede una chiave; ce n'è una gratuita."
             },
             "cointracking": {
               "description": "Il tuo portafoglio CoinTracking. Richiede una chiave e il suo segreto, da inserire nelle altre impostazioni."
@@ -591,11 +591,11 @@
         },
         "provisional_match_days": {
           "title": "Giorni per sostituire un'operazione provvisoria",
-          "description": "Una registrazione con un riferimento esterno (per esempio un numero di conferma) sostituisce l'unica operazione provvisoria dello stesso portafoglio con lo stesso titolo, tipo e quantità, la cui data differisce al massimo di questo numero di giorni."
+          "description": "Una registrazione con un riferimento esterno (per esempio un numero di conferma) sostituisce l'unica operazione provvisoria dello stesso portafoglio con lo stesso strumento, lo stesso tipo di operazione e la stessa quantità, la cui data differisce al massimo di questo numero di giorni."
         },
         "jump_thresholds": {
           "title": "Soglie per i salti di prezzo (percentuale)",
-          "description": "Un prezzo di valutazione che si discosta più di così dal suo valore di riferimento (chiusura precedente, ultimo prezzo di valutazione o prezzo dell'ultima operazione) è segnalato ed escluso dai totali fino alla conferma. Un numero da solo vale per tutti i tipi; «<tipo> <percentuale>» vale per un tipo (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
+          "description": "Un prezzo di valutazione che si discosta dal suo valore di riferimento di oltre la percentuale indicata (chiusura precedente, ultimo prezzo di valutazione o prezzo dell'ultima operazione) è segnalato ed escluso dai totali fino alla conferma. Un numero da solo vale per tutti i tipi; «<tipo> <percentuale>» vale per un tipo (stock, etf, fund, index, bond, certificate, warrant, crypto, currency, commodity, other)."
         },
         "eodhd_api_key": {
           "title": "Chiave API EODHD",
@@ -635,7 +635,7 @@
         },
         "bank_connections": {
           "title": "Connessioni bancarie (JSON)",
-          "description": "Beta: questo accesso bancario in sola lettura è stato provato solo con una banca inventata, non ancora con una vera. Un elenco JSON di connessioni, ciascuna con id, label, blz, url (l'indirizzo FinTS HTTPS della banca), user_id e, facoltativi, customer_id, tan_method (codice dell'approvazione nell'app della banca) e tan_media. Sono possibili più banche. Esempio: [{\"id\":\"example\",\"label\":\"Banca di esempio\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Le credenziali vanno solo in queste impostazioni, mai in una conversazione con un'AI. Vedi docs/banking.md."
+          "description": "Beta: questo accesso bancario in sola lettura è stato provato solo con una banca inventata, non ancora con una vera. Un elenco JSON di connessioni, ciascuna con id, label, blz, url (l'indirizzo FinTS HTTPS della banca), user_id e, facoltativi, customer_id, tan_method (codice del metodo di autorizzazione disaccoppiata tramite l'app della banca) e tan_media. Sono possibili più banche. Esempio: [{\"id\":\"example\",\"label\":\"Banca di esempio\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Le credenziali vanno solo in queste impostazioni, mai in una conversazione con un'AI. Vedi docs/banking.md."
         },
         "bank_pins": {
           "title": "PIN bancari (JSON)",
@@ -646,8 +646,8 @@
           "description": "Serve solo se la tua banca aveva bloccato l'accesso e l'hai sbloccato lì senza cambiare il PIN: inserisci l'id della connessione e un qualsiasi valore nuovo, per esempio \"miabanca 2026-12-24\"; separa più connessioni con virgole. Il componente riprova allora il PIN salvato di quella connessione; prima di ciò blocca un PIN rifiutato, perché letture ripetute non blocchino l'accesso."
         },
         "fints_product_id": {
-          "title": "Registrazione di prodotto FinTS propria (facoltativa)",
-          "description": "Il tuo numero di registrazione di prodotto di 25 caratteri di fints.org. Sostituisce il numero contenuto nelle immagini ufficiali non modificate. Necessario per build propri, fork e per l'hosting per altri. Senza una delle due registrazioni non viene contattata alcuna banca. Vedi BANK-ACCESS-TERMS.md."
+          "title": "Registrazione del proprio prodotto FinTS (facoltativa)",
+          "description": "Il tuo numero di registrazione di prodotto di 25 caratteri di fints.org. Sostituisce il numero contenuto nelle immagini ufficiali non modificate. Necessario per le compilazioni dal codice sorgente, i fork e l'hosting per conto terzi. Senza una delle due registrazioni non viene contattata alcuna banca. Vedi BANK-ACCESS-TERMS.md."
         }
       }
     }
