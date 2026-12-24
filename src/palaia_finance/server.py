@@ -107,7 +107,8 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
     async def coverage() -> dict[str, Any]:
         """Which services are active and ready, which tools, markets and
         instrument types each serves, their plan limits and required notices,
-        and which credentials are missing."""
+        and which credentials are missing. which_service_for names the services
+        that fit each kind of asset, best first, and what no service covers."""
         return app.coverage()
 
     @server.tool(annotations=READ_ONLY)

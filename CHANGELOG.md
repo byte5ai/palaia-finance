@@ -20,6 +20,11 @@ Findings of the bank access review, before the beta at several banks.
 - `bank_diagnostics` reports the bank's numeric return codes and the class
   name of an internal error.
 - A missing TAN method is reported with the methods the bank offers.
+- The market data services are a list to tick and reorder in palaia, each with
+  its key; the settings are translated to German, Spanish, French and Italian,
+  and the add-on says what it keeps on the server when it is removed.
+- `coverage` and the README say which service fits which kind of asset and what
+  no service covers.
 
 ### Fixed
 

@@ -126,7 +126,22 @@ tune the portfolio.
 
 The add-on asks the services in the order of the **Market data services**
 setting and moves on when one cannot answer. Without any key the add-on
-works with `frankfurter, openfigi, kraken, coinmarketcap`.
+works with `frankfurter, openfigi, kraken, coinmarketcap`. These cover exchange
+rates, finding a security by name, ISIN or WKN, and crypto, but **no stock or
+ETF prices**: those need a service with a key.
+
+| You want prices of | Use |
+|---|---|
+| Stocks and ETFs in Germany and Europe | `eodhd` (free for 20 calls a day, paid from 19.99 USD a month); `alphavantage` for a few quotes in Xetra, Frankfurt or London |
+| Stocks and ETFs in the US | `massive` (US only), `eodhd` or `alphavantage` |
+| Exchange rates | `frankfurter` |
+| Crypto | `kraken`, `coinmarketcap`, `coingecko` |
+| Options and futures on Eurex | no service covers them |
+| German certificates, warrants and knock-outs | no service covers them; let your AI enter a price (`price_supply`) or read your bank's depot (`bank_depot_holdings`) |
+
+Twelve Data is left out on purpose: its free plan is for testing only, and its
+Grow and Pro plans forbid processing the data by a program
+([details](docs/plan.md#stocks-etfs-indices)).
 
 | Service | Key | Tools | Terms |
 |---|---|---|---|
@@ -144,10 +159,12 @@ works with `frankfurter, openfigi, kraken, coinmarketcap`.
 Without a key it uses CoinGecko's keyless API, which is only for occasional
 requests, not for scheduled polling; a free Demo key lifts that.
 
-To use a keyed service, add its name to the setting and enter its key; the
+To use a keyed service, tick it in the setting (older palaia versions: add its
+name) and enter its key; the
 keys are stored in palaia's secret store. Each service's plan limits are
 shown next to its key in palaia's install form, for example EODHD's free plan
-of 20 calls a day. `coverage` tells your AI what is missing.
+of 20 calls a day. `coverage` tells your AI what is missing and which service
+fits which kind of asset.
 
 ## How it runs
 

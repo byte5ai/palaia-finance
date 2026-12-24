@@ -42,6 +42,8 @@ PALAIA_MAIN = (
     "v3/server/src/palaia_hub/market/data/starter-index.json"
 )
 ENTRY_ID = "palaia.finance"
+#: palaia's languages besides English.
+LANGUAGES = {"de", "es", "fr", "it"}
 IMAGE = re.compile(r"^ghcr\.io/byte5ai/palaia-finance:\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -88,14 +90,71 @@ def problems_of(entry: dict) -> list[str]:
                 f"{env.lower()} defaults to {prop.get('default')!r}, the add-on to "
                 f"{setting.default!r}"
             )
-    services = offered.get("SERVICES", {})
-    for name in ALL_ADAPTERS:
-        if name not in str(services.get("description", "")):
-            problems.append(f"the services description does not name the service {name}")
+    problems += services_problems(offered.get("SERVICES", {}), properties)
+    problems += translation_problems(entry, properties)
     for env, prop in offered.items():
         if prop.get("format") == "path":
             problems.append(f"{env.lower()} asks for a server folder, which palaia refuses")
     return problems
+
+
+def services_problems(services: dict, properties: dict) -> list[str]:
+    """palaia shows the services as a list to tick and reorder (SPEC-304)."""
+    problems = []
+    if services.get("format") != "ordered-list":
+        problems.append("services must have the format 'ordered-list'")
+    options = services.get("options") or []
+    values = [option.get("value") for option in options]
+    if sorted(map(str, values)) != sorted(ALL_ADAPTERS):
+        problems.append(f"the services options are {values}, the add-on has {list(ALL_ADAPTERS)}")
+    for option in options:
+        value = option.get("value")
+        if not option.get("title") or not option.get("description"):
+            problems.append(f"the service {value} needs a title and a description")
+        adapter = ALL_ADAPTERS.get(value)
+        keys = [c.env.lower() for c in adapter.credentials] if adapter else []
+        secret = option.get("secret")
+        if (secret not in keys) if keys else (secret is not None):
+            problems.append(f"the service {value} names the key {secret!r}, not one of {keys}")
+        if secret is not None and properties.get(secret, {}).get("type") != "secret":
+            problems.append(f"the service {value} names {secret!r}, which is no secret setting")
+    for value in str(services.get("default", "")).split(","):
+        if value.strip() not in values:
+            problems.append(f"the services default holds {value.strip()!r}, which is no option")
+    return problems
+
+
+def translation_problems(entry: dict, properties: dict) -> list[str]:
+    """Every text in every language; palaia refuses fields it does not know."""
+    problems = []
+    if not entry.get("data_note"):
+        problems.append("data_note must say what the add-on keeps on the server")
+    translations = entry.get("translations") or {}
+    if set(translations) != LANGUAGES:
+        problems.append(f"translations are {sorted(translations)}, not {sorted(LANGUAGES)}")
+    for language, texts in translations.items():
+        expected = {("name",), ("one_liner",), ("data_note",)}
+        for name, prop in properties.items():
+            expected |= {("config", name, "title"), ("config", name, "description")}
+            expected |= {
+                # The titles are the services' own names.
+                ("config", name, "options", option.get("value"), "description")
+                for option in prop.get("options") or []
+            }
+        found = set(_texts(texts))
+        for path in sorted(expected - found):
+            problems.append(f"the translation {language} lacks {'.'.join(path)}")
+        for path in sorted(found - expected):
+            problems.append(f"the translation {language} has {'.'.join(path)}, the entry does not")
+    return problems
+
+
+def _texts(node: dict, path: tuple[str, ...] = ()):
+    for key, value in node.items():
+        if isinstance(value, dict):
+            yield from _texts(value, (*path, key))
+        elif value:
+            yield (*path, key)
 
 
 def the_entry(source: str) -> dict | None:

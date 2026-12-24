@@ -32,6 +32,45 @@ from .settings import Settings, load
 
 USER_AGENT = "palaia-finance (self-hosted palaia add-on)"
 
+#: What the owner should activate for which kind of asset, best fit first; the
+#: README and catalog-entry.json say the same.
+GUIDANCE: list[dict[str, Any]] = [
+    {
+        "assets": "stocks and ETFs in Germany and Europe",
+        "services": ["eodhd", "alphavantage"],
+        "note": "Needs a key. alphavantage covers Xetra, Frankfurt and London only.",
+    },
+    {
+        "assets": "stocks and ETFs in the US",
+        "services": ["massive", "eodhd", "alphavantage"],
+        "note": "Needs a key. massive covers the US only.",
+    },
+    {"assets": "exchange rates", "services": ["frankfurter"], "note": "No key."},
+    {
+        "assets": "crypto",
+        "services": ["kraken", "coinmarketcap", "coingecko"],
+        "note": "Works without a key.",
+    },
+    {
+        "assets": "finding a security by name, ISIN or WKN",
+        "services": ["openfigi", "eodhd"],
+        "note": "openfigi works without a key and has no prices.",
+    },
+    {
+        "assets": "options and futures on Eurex",
+        "services": [],
+        "note": "No service of this add-on covers them.",
+    },
+    {
+        "assets": "German certificates, warrants and knock-outs",
+        "services": [],
+        "note": (
+            "No service of this add-on covers them. Supply a price with price_supply, or "
+            "read the bank's depot with bank_depot_holdings."
+        ),
+    },
+]
+
 
 def make_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
@@ -95,7 +134,11 @@ class FinanceApp:
             ]
         by_tool["indicators"] = sorted(set(by_tool["history"]) | set(by_tool["crypto_history"]))
         return Envelope(
-            data={"services": services, "ready_services_per_tool": by_tool},
+            data={
+                "services": services,
+                "ready_services_per_tool": by_tool,
+                "which_service_for": GUIDANCE,
+            },
             provider="palaia-finance",
             warnings=self.router.settings_warnings,
         ).model_dump(mode="json")
