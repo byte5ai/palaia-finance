@@ -1,6 +1,6 @@
 # Read-only bank and depot access (FinTS beta)
 
-A beta in the 0.2.0 release candidates. It has been tested against an invented
+A beta since 0.2.0. It has been tested against an invented
 bank only; how a real bank answers is not covered. The legal review of
 [the bank-access terms](../BANK-ACCESS-TERMS.md) is open. All tools are for AI clients through palaia; there is
 no human UI, file import, CSV or export endpoint.

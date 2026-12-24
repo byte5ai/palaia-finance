@@ -4,7 +4,12 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
+
+Read-only access to German bank accounts and depots over FinTS, as a beta: it
+has been tested against an invented bank only, never with a real one, and the
+legal review of its terms is open. This version contains everything listed
+under the release candidates below.
 
 ### Changed
 

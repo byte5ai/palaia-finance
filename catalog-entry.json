@@ -6,7 +6,7 @@
   "kind": "container",
   "source": {
     "type": "image",
-    "value": "ghcr.io/byte5ai/palaia-finance:0.2.0-rc3"
+    "value": "ghcr.io/byte5ai/palaia-finance:0.2.0"
   },
   "permissions": [
     "network"
