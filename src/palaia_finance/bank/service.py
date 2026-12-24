@@ -504,6 +504,15 @@ class BankService:
             "bank_warning_codes": codes,
             "changes": [],
         }
+        if pending.operation == "accounts":
+            self.portfolio.store.bank_accounts_listed(
+                pending.connection.blz,
+                {
+                    row["account_id"]: hashlib.sha256(row["iban"].encode()).hexdigest()
+                    for row in rows
+                    if row["iban"]
+                },
+            )
         # Snapshot only; transaction bookings always need a separate explicit portfolio tool.
         if pending.operation in {"holdings", "depot_transactions"}:
             safe = redact(data, self.config.secrets)
@@ -651,6 +660,7 @@ class BankService:
                     )
         if transactions:
             ref_counts = Counter(row["reference"] for row in transactions["data"]["rows"])
+            former = store.former_bank_account_ids(c.blz, account_id)
             for row in transactions["data"]["rows"]:
                 ref = row["reference"]
                 if (
@@ -679,6 +689,10 @@ class BankService:
                     portfolio_id,
                     self._reference(c.fingerprint, account_id, ref),
                 )
+                for old in former:
+                    booked = booked or store.transaction_by_ref(
+                        portfolio_id, self._reference(c.blz, old, ref)
+                    )
                 if booked:
                     # Some banks number per statement: the same reference can name
                     # another transaction, which must not vanish silently.

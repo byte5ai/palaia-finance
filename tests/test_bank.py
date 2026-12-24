@@ -1226,6 +1226,32 @@ async def test_new_endpoint_or_login_proposes_no_booked_transaction(tmp_path, mo
 
 
 @pytest.mark.anyio
+async def test_account_named_with_a_subaccount_later_keeps_its_bookings(app, monkeypatch):
+    iban, new, other = "DE79000000001234567890", "b" * 24, "c" * 24
+
+    async def listed(*account_ids):
+        rows = [{"account_id": a, "iban": iban} for a in account_ids]
+        peer(monkeypatch, [{"status": "ok", "rows": rows}])
+        assert (await app.bank.fetch("accounts", "example"))["error"] is None
+
+    async def proposals(account_id):
+        peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+        await app.bank.fetch("depot_transactions", "example", account_id)
+        data = (await app.bank.proposals("example", account_id, 1))["data"]
+        return len(data["booking_proposals"])
+
+    await listed(ACCOUNT)
+    await _booked(app, monkeypatch)
+    assert await proposals(new) == 1
+    await listed(new)
+    assert await proposals(new) == 0
+    assert iban not in str(app.portfolio.store._all("SELECT * FROM bank_accounts"))
+    # Two accounts in one listing are distinct, whatever their IBAN.
+    await listed(ACCOUNT, other)
+    assert await proposals(other) == 1
+
+
+@pytest.mark.anyio
 async def test_bookings_made_with_the_release_candidate_stay_recognized(app, monkeypatch):
     await _booked(app, monkeypatch)
     (booked,) = app.portfolio.store.all_transactions()

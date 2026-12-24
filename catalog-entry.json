@@ -6,7 +6,7 @@
   "kind": "container",
   "source": {
     "type": "image",
-    "value": "ghcr.io/byte5ai/palaia-finance:0.2.0"
+    "value": "ghcr.io/byte5ai/palaia-finance:0.2.0-rc3"
   },
   "permissions": [
     "network"
@@ -164,7 +164,7 @@
       "bank_connections": {
         "type": "secret",
         "title": "Bank connections (JSON)",
-        "description": "A JSON array of connections, each with id, label, blz, url (the bank's HTTPS FinTS endpoint), user_id and optional customer_id, tan_method (decoupled app approval code) and tan_media. Several banks are supported. Example: [{\"id\":\"example\",\"label\":\"Example Bank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Credentials belong only in these settings, never in an AI conversation. See docs/banking.md."
+        "description": "Beta: this read-only bank access has been tested with an invented bank only, not yet with a real one. A JSON array of connections, each with id, label, blz, url (the bank's HTTPS FinTS endpoint), user_id and optional customer_id, tan_method (decoupled app approval code) and tan_media. Several banks are supported. Example: [{\"id\":\"example\",\"label\":\"Example Bank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Credentials belong only in these settings, never in an AI conversation. See docs/banking.md."
       },
       "bank_pins": {
         "type": "secret",
@@ -287,7 +287,7 @@
         },
         "bank_connections": {
           "title": "Bankverbindungen (JSON)",
-          "description": "Eine JSON-Liste der Verbindungen, jede mit id, label, blz, url (der HTTPS-FinTS-Adresse der Bank), user_id und optional customer_id, tan_method (Code der Freigabe in der Banking-App) und tan_media. Mehrere Banken sind möglich. Beispiel: [{\"id\":\"example\",\"label\":\"Beispielbank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Zugangsdaten gehören nur in diese Einstellungen, nie in eine Unterhaltung mit einer KI. Siehe docs/banking.md."
+          "description": "Beta: Der rein lesende Bankzugriff wurde bisher nur mit einer erfundenen Bank getestet, noch nicht mit einer echten. Eine JSON-Liste der Verbindungen, jede mit id, label, blz, url (der HTTPS-FinTS-Adresse der Bank), user_id und optional customer_id, tan_method (Code der Freigabe in der Banking-App) und tan_media. Mehrere Banken sind möglich. Beispiel: [{\"id\":\"example\",\"label\":\"Beispielbank\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Zugangsdaten gehören nur in diese Einstellungen, nie in eine Unterhaltung mit einer KI. Siehe docs/banking.md."
         },
         "bank_pins": {
           "title": "Bank-PINs (JSON)",
@@ -403,7 +403,7 @@
         },
         "bank_connections": {
           "title": "Conexiones bancarias (JSON)",
-          "description": "Una lista JSON de conexiones, cada una con id, label, blz, url (la dirección FinTS HTTPS del banco), user_id y, opcionalmente, customer_id, tan_method (código de la aprobación en la app del banco) y tan_media. Se admiten varios bancos. Ejemplo: [{\"id\":\"example\",\"label\":\"Banco de ejemplo\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Los datos de acceso van solo en estos ajustes, nunca en una conversación con una IA. Consulta docs/banking.md."
+          "description": "Beta: este acceso bancario de solo lectura se ha probado únicamente con un banco inventado, todavía no con uno real. Una lista JSON de conexiones, cada una con id, label, blz, url (la dirección FinTS HTTPS del banco), user_id y, opcionalmente, customer_id, tan_method (código de la aprobación en la app del banco) y tan_media. Se admiten varios bancos. Ejemplo: [{\"id\":\"example\",\"label\":\"Banco de ejemplo\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Los datos de acceso van solo en estos ajustes, nunca en una conversación con una IA. Consulta docs/banking.md."
         },
         "bank_pins": {
           "title": "PIN bancarios (JSON)",
@@ -519,7 +519,7 @@
         },
         "bank_connections": {
           "title": "Connexions bancaires (JSON)",
-          "description": "Une liste JSON de connexions, chacune avec id, label, blz, url (l'adresse FinTS HTTPS de la banque), user_id et, en option, customer_id, tan_method (code de la validation dans l'app de la banque) et tan_media. Plusieurs banques sont possibles. Exemple : [{\"id\":\"example\",\"label\":\"Banque exemple\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Les identifiants vont uniquement dans ces réglages, jamais dans une conversation avec une IA. Voir docs/banking.md."
+          "description": "Bêta : cet accès bancaire en lecture seule n'a été testé qu'avec une banque fictive, pas encore avec une vraie. Une liste JSON de connexions, chacune avec id, label, blz, url (l'adresse FinTS HTTPS de la banque), user_id et, en option, customer_id, tan_method (code de la validation dans l'app de la banque) et tan_media. Plusieurs banques sont possibles. Exemple : [{\"id\":\"example\",\"label\":\"Banque exemple\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Les identifiants vont uniquement dans ces réglages, jamais dans une conversation avec une IA. Voir docs/banking.md."
         },
         "bank_pins": {
           "title": "Codes PIN bancaires (JSON)",
@@ -635,7 +635,7 @@
         },
         "bank_connections": {
           "title": "Connessioni bancarie (JSON)",
-          "description": "Un elenco JSON di connessioni, ciascuna con id, label, blz, url (l'indirizzo FinTS HTTPS della banca), user_id e, facoltativi, customer_id, tan_method (codice dell'approvazione nell'app della banca) e tan_media. Sono possibili più banche. Esempio: [{\"id\":\"example\",\"label\":\"Banca di esempio\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Le credenziali vanno solo in queste impostazioni, mai in una conversazione con un'AI. Vedi docs/banking.md."
+          "description": "Beta: questo accesso bancario in sola lettura è stato provato solo con una banca inventata, non ancora con una vera. Un elenco JSON di connessioni, ciascuna con id, label, blz, url (l'indirizzo FinTS HTTPS della banca), user_id e, facoltativi, customer_id, tan_method (codice dell'approvazione nell'app della banca) e tan_media. Sono possibili più banche. Esempio: [{\"id\":\"example\",\"label\":\"Banca di esempio\",\"blz\":\"00000000\",\"url\":\"https://bank.example/fints\",\"user_id\":\"example-login\"}]. Le credenziali vanno solo in queste impostazioni, mai in una conversazione con un'AI. Vedi docs/banking.md."
         },
         "bank_pins": {
           "title": "PIN bancari (JSON)",

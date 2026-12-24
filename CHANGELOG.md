@@ -4,6 +4,21 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.0-rc3] - 2026-12-24
+
+The first version with bank access in palaia's catalog, marked there as beta:
+no real bank has been read with it yet.
+
+### Fixed
+
+- Booked transactions stay recognized when a bank starts to name a subaccount
+  number for an account it listed by IBAN only.
+
+### Changed
+
+- The test against an invented bank covers all four reads, a paged answer and
+  an access the bank has locked.
+
 ## [0.2.0-rc2] - 2026-12-24
 
 Findings of the bank access review, before the beta at several banks.

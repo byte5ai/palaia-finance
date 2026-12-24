@@ -1,9 +1,8 @@
 # Read-only bank and depot access (FinTS beta)
 
-Implemented for delivery 3; not released yet. A release still needs a beta
-at several banks, legal review of [the bank-access terms](../BANK-ACCESS-TERMS.md)
-and the owner's explicit release approval. No live-bank coverage is claimed
-by the offline tests. All tools are for AI clients through palaia; there is
+A beta in the 0.2.0 release candidates. It has been tested against an invented
+bank only; how a real bank answers is not covered. The legal review of
+[the bank-access terms](../BANK-ACCESS-TERMS.md) is open. All tools are for AI clients through palaia; there is
 no human UI, file import, CSV or export endpoint.
 
 ## Settings in palaia
@@ -123,7 +122,9 @@ differs from price, fees and taxes as booked, the reason is
 `different_settlement_amount`. After an explicit
 booking, fetching/proposing it again proposes no second booking; replaying
 an accepted tool call also books nothing twice. Portfolio provisional
-replacement follows section 6.2 of the plan. Unreferenced or repeated bank
+replacement follows section 6.2 of the plan. When a bank starts to name a subaccount for an
+account it listed by IBAN only, the `account_id` changes; list the accounts
+again, and bookings under the former ID stay recognized. Unreferenced or repeated bank
 references, reversals, nominal quantities, unknown transaction types,
 capital actions and accrued-interest cases need classification. MT536's net
 settlement amount divided by quantity is offered explicitly as a net price

@@ -1,6 +1,6 @@
 # Bank access: terms of use
 
-Draft for legal review before a bank-access release. Updated 2026-12-12.
+Draft; the legal review is open. Bank access is offered as a beta. Updated 2026-12-24.
 These terms concern FinTS bank access and the product registration, alongside
 the [MIT license](LICENSE) for palaia-finance's own source code and the
 [third-party library licenses](bank-bridge/NOTICE.md).
@@ -66,4 +66,4 @@ German notice: Die Software wird im Rahmen der MIT-Lizenz ohne zugesicherte
 Eigenschaften bereitgestellt, soweit gesetzlich zulässig. Zwingende
 Gewährleistungs- und Haftungsregelungen bleiben unberührt. Die Hinweise sind
 keine Anlage-, Steuer- oder Rechtsberatung. Die rechtliche Prüfung dieser
-Bedingungen vor der Veröffentlichung des Bankzugangs steht noch aus.
+Bedingungen steht noch aus; der Bankzugang ist eine Beta.
