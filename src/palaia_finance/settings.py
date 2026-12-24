@@ -56,7 +56,7 @@ PLAIN_SETTINGS: dict[str, PlainSetting] = {
     "WATCHLIST_TOOLS": PlainSetting("boolean", True),
     "BANK_TOOLS": PlainSetting("boolean", True),
     # Changed by the owner after unlocking the access at the bank with an
-    # unchanged PIN; any new value lifts the block of a rejected PIN.
+    # unchanged PIN: the connection's id and any new value lift its block.
     "BANK_UNLOCKED": PlainSetting("string", ""),
     "SUPPLIED_PRICE_MAX_AGE": PlainSetting("number", 3),
     "PROVISIONAL_MATCH_DAYS": PlainSetting("number", 10),

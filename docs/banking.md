@@ -52,16 +52,18 @@ connection with the same PIN, including after an add-on restart. The owner
 must correct `bank_pins` in palaia; calling another bank tool cannot bypass
 the block. A changed PIN permits a new login. Only a random salt and a slow
 PBKDF2-SHA256 verifier (600,000 iterations) are stored in the portfolio
-database under `/data`, scoped to the connection/login fingerprint. Neither
+database under `/data`, scoped to bank code and login. Neither
 the PIN nor its verifier is returned, logged or included in diagnostics.
-Renaming the connection does not bypass the block.
+Renaming the connection, writing out an equal `customer_id` or changing the
+address does not bypass the block.
 
 After a lock at the bank (FinTS codes 9930, 9931) the stored PIN can be right
 all along. If the owner unlocks the access there and keeps the PIN, they
-enter any new value, for example today's date, in the plain setting
-`bank_unlocked`. A rejection recorded under the previous value no longer
-counts, so each connection gets one new attempt; another rejection blocks
-again. No bank tool can change this setting.
+enter the connection's `id` and any new value in the plain setting
+`bank_unlocked`, for example `mybank 2026-12-24` (several connections separated
+by commas). That connection gets one new attempt; another rejection blocks
+again. Other connections stay blocked, and removing a value lifts nothing. No
+bank tool can change this setting.
 
 `fints_product_id` is an optional secret override. Official unmodified
 release images include the product registration encoded in the package.
@@ -116,7 +118,9 @@ not propose booked transactions again (references booked with 0.2.0-rc1 are
 still recognized while endpoint and login are unchanged). Some banks reuse a
 reference, for example numbering per statement: when a booking with that
 reference differs in ISIN, type, quantity or date, the row needs
-classification (`reused_bank_reference`). After an explicit
+classification (`reused_bank_reference`). When only the net amount or currency
+differs from price, fees and taxes as booked, the reason is
+`different_settlement_amount`. After an explicit
 booking, fetching/proposing it again proposes no second booking; replaying
 an accepted tool call also books nothing twice. Portfolio provisional
 replacement follows section 6.2 of the plan. Unreferenced or repeated bank

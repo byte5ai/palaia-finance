@@ -15,8 +15,8 @@ Findings of the bank access review, before the beta at several banks.
   connection.
 - `bank_cancel` gives up a pending app approval. A read that meets a pending
   approval names the session to continue.
-- Setting `bank_unlocked`: lifts the block of a rejected PIN after the owner
-  unlocked the access at the bank and kept the PIN.
+- Setting `bank_unlocked`: lifts the block of a rejected PIN for the named
+  connection after the owner unlocked the access at the bank and kept the PIN.
 - `bank_diagnostics` reports the bank's numeric return codes and the class
   name of an internal error.
 - A missing TAN method is reported with the methods the bank offers.
@@ -35,7 +35,12 @@ Findings of the bank access review, before the beta at several banks.
   contain the digits of the PIN or login; only free text is redacted.
 - A bank reference used for a second, different depot transaction needs
   classification instead of being skipped.
-- A new FinTS address or login no longer proposes booked transactions again.
+- A new FinTS address or login no longer proposes booked transactions again,
+  also when the bank names an account once by IBAN and once by number.
+- A rejected PIN stays blocked for the login however the connection is written
+  (address, equal `customer_id`).
+- A booked transaction whose net amount or currency differs from the bank's
+  needs classification.
 - Quantity differences add up all entries of an ISIN in the portfolio.
 - Accounts listed without an account number get distinct IDs.
 - Waiting times of a bank above 120 seconds no longer end the approval.
@@ -46,7 +51,8 @@ Findings of the bank access review, before the beta at several banks.
 - An end date of today is accepted right after midnight German time.
 - More than 10,000 rows ask for a narrower date range.
 - Return code 3010 is explained: often an empty period, but not certainly.
-- Shutdown closes all running bank reads; failed proposals are no longer
+- Exceptions from the proxy apply to IP addresses with a port too.
+- Shutdown closes all running bank reads and starts no new one; failed proposals are no longer
   recorded as `ok`; the bank is told the add-on's real version.
 - Release builds fail when the image lacks the product registration.
 

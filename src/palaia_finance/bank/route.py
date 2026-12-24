@@ -29,7 +29,10 @@ def _bypassed(host: str, no_proxy: str) -> bool:
     except ValueError:
         address = None
     for item in no_proxy.lower().split(","):
+        # The bank endpoint always uses port 443. "::443" is an address, not a port.
         item = item.strip()
+        if item.endswith(":443") and (item.count(":") == 1 or item.endswith("]:443")):
+            item = item.removesuffix(":443")
         if not item:
             continue
         if item == "*":
@@ -41,8 +44,8 @@ def _bypassed(host: str, no_proxy: str) -> bool:
             except ValueError:
                 pass
             continue
-        # A leading port-less name covers itself and its subdomains.
-        name = item.removesuffix(":443").removeprefix("*").lstrip(".")
+        # A name covers itself and its subdomains.
+        name = item.removeprefix("*").lstrip(".")
         if name and (host == name or host.endswith("." + name)):
             return True
     return False

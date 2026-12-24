@@ -175,7 +175,7 @@
         "type": "string",
         "default": "",
         "title": "Bank access unlocked again",
-        "description": "Only needed if your bank had locked the access and you unlocked it there without changing the PIN: enter any new value, for example today's date. The add-on then tries the stored PINs again; before that it blocks a rejected PIN, so that repeated reads cannot lock the access."
+        "description": "Only needed if your bank had locked the access and you unlocked it there without changing the PIN: enter the id of the connection and any new value, for example \"mybank 2026-12-24\"; separate several connections with commas. The add-on then tries that connection's stored PIN again; before that it blocks a rejected PIN, so that repeated reads cannot lock the access."
       },
       "fints_product_id": {
         "type": "secret",
@@ -295,7 +295,7 @@
         },
         "bank_unlocked": {
           "title": "Bankzugang wieder entsperrt",
-          "description": "Nur nötig, wenn deine Bank den Zugang gesperrt hatte und du ihn dort entsperrt hast, ohne die PIN zu ändern: Trag einen beliebigen neuen Wert ein, etwa das heutige Datum. Das Add-on versucht die gespeicherten PINs dann wieder; vorher sperrt es eine abgelehnte PIN, damit wiederholte Abrufe den Zugang nicht sperren."
+          "description": "Nur nötig, wenn deine Bank den Zugang gesperrt hatte und du ihn dort entsperrt hast, ohne die PIN zu ändern: Trag die id der Verbindung und einen beliebigen neuen Wert ein, etwa \"meinebank 2026-12-24\"; mehrere Verbindungen trennst du mit Kommas. Das Add-on versucht die gespeicherte PIN dieser Verbindung dann wieder; vorher sperrt es eine abgelehnte PIN, damit wiederholte Abrufe den Zugang nicht sperren."
         },
         "fints_product_id": {
           "title": "Eigene FinTS-Produktregistrierung (optional)",
@@ -411,7 +411,7 @@
         },
         "bank_unlocked": {
           "title": "Acceso al banco desbloqueado de nuevo",
-          "description": "Solo hace falta si tu banco había bloqueado el acceso y lo desbloqueaste allí sin cambiar el PIN: introduce cualquier valor nuevo, por ejemplo la fecha de hoy. El complemento vuelve entonces a probar los PIN guardados; antes de eso bloquea un PIN rechazado, para que las consultas repetidas no bloqueen el acceso."
+          "description": "Solo hace falta si tu banco había bloqueado el acceso y lo desbloqueaste allí sin cambiar el PIN: introduce el id de la conexión y cualquier valor nuevo, por ejemplo \"mibanco 2026-12-24\"; separa varias conexiones con comas. El complemento vuelve entonces a probar el PIN guardado de esa conexión; antes de eso bloquea un PIN rechazado, para que las consultas repetidas no bloqueen el acceso."
         },
         "fints_product_id": {
           "title": "Registro de producto FinTS propio (opcional)",
@@ -527,7 +527,7 @@
         },
         "bank_unlocked": {
           "title": "Accès bancaire de nouveau débloqué",
-          "description": "Nécessaire seulement si ta banque avait bloqué l'accès et que tu l'as débloqué auprès d'elle sans changer le code PIN : saisis n'importe quelle nouvelle valeur, par exemple la date du jour. Le module réessaie alors les codes enregistrés ; avant cela, il bloque un code refusé, pour que des lectures répétées ne bloquent pas l'accès."
+          "description": "Nécessaire seulement si ta banque avait bloqué l'accès et que tu l'as débloqué auprès d'elle sans changer le code PIN : saisis l'id de la connexion et n'importe quelle nouvelle valeur, par exemple \"mabanque 2026-12-24\" ; sépare plusieurs connexions par des virgules. Le module réessaie alors le code enregistré de cette connexion ; avant cela, il bloque un code refusé, pour que des lectures répétées ne bloquent pas l'accès."
         },
         "fints_product_id": {
           "title": "Enregistrement de produit FinTS personnel (facultatif)",
@@ -643,7 +643,7 @@
         },
         "bank_unlocked": {
           "title": "Accesso alla banca di nuovo sbloccato",
-          "description": "Serve solo se la tua banca aveva bloccato l'accesso e l'hai sbloccato lì senza cambiare il PIN: inserisci un qualsiasi valore nuovo, per esempio la data di oggi. Il componente riprova allora i PIN salvati; prima di ciò blocca un PIN rifiutato, perché letture ripetute non blocchino l'accesso."
+          "description": "Serve solo se la tua banca aveva bloccato l'accesso e l'hai sbloccato lì senza cambiare il PIN: inserisci l'id della connessione e un qualsiasi valore nuovo, per esempio \"miabanca 2026-12-24\"; separa più connessioni con virgole. Il componente riprova allora il PIN salvato di quella connessione; prima di ciò blocca un PIN rifiutato, perché letture ripetute non blocchino l'accesso."
         },
         "fints_product_id": {
           "title": "Registrazione di prodotto FinTS propria (facoltativa)",

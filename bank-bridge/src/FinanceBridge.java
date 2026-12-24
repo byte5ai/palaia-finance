@@ -130,8 +130,18 @@ public final class FinanceBridge {
   static String accountId(Konto k) {
     // Opaque within this connection, stable across fetches; no substring of a number.
     // Some banks list accounts by IBAN only; those would otherwise share one ID.
-    String key = k.blz + ":" + k.number + ":" + k.subnumber;
-    if (blank(k.number)) key += ":" + k.iban + (blank(k.iban) ? ":" + k.type + ":" + k.name : "");
+    // A German IBAN contains bank code and account number, so the ID stays the
+    // same when the bank names the number in one answer and not in another.
+    String blz = k.blz, number = k.number;
+    if (blank(number) && k.iban != null && k.iban.matches("DE[0-9]{20}")) {
+      blz = k.iban.substring(4, 12);
+      number = k.iban.substring(12);
+    }
+    String key = blz + ":";
+    if (!blank(number))
+      key += number.strip().replaceFirst("^0+(?=.)", "") + ":"
+          + (blank(k.subnumber) ? "" : k.subnumber.strip());
+    else key += blank(k.iban) ? "::" + k.type + ":" + k.name : "::" + k.iban;
     try {
       byte[] d =
           java.security.MessageDigest.getInstance("SHA-256")

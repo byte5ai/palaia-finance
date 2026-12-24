@@ -299,7 +299,7 @@ async def test_pin_block_survives_restart_and_changed_pin_allows_login(
     calls = []
     peer(monkeypatch, [{"status": "authentication_failed"}], calls)
     results = [await original.bank.fetch("accounts", "example")]
-    connection = original.bank.config.connections["example"].fingerprint
+    connection = original.bank.config.connections["example"].login
     salt, digest = original.portfolio.store.bank_pin_rejection(connection)
     original.portfolio.store.close()
 
@@ -347,7 +347,7 @@ async def test_pin_block_is_connection_scoped_and_salted(tmp_path, monkeypatch):
     await made.bank.fetch("accounts", "second")
     assert len(calls) == 2
     verifiers = [
-        made.portfolio.store.bank_pin_rejection(c.fingerprint)
+        made.portfolio.store.bank_pin_rejection(c.login)
         for c in made.bank.config.connections.values()
     ]
     assert verifiers[0][0] != verifiers[1][0]
@@ -891,11 +891,67 @@ async def test_owner_reset_lifts_the_block_of_an_unchanged_pin(tmp_path, monkeyp
     await read([rejected])
     assert len(calls) == 1
     # The new value allows exactly one more attempt with the same PIN.
-    await read([rejected], BANK_UNLOCKED="2026-12-24")
+    await read([rejected], BANK_UNLOCKED="example 2026-12-24")
     assert len(calls) == 2
-    await read([rejected], BANK_UNLOCKED="2026-12-24")
-    assert len(calls) == 2
-    assert (await read([{"status": "ok", "rows": []}], BANK_UNLOCKED="again"))["error"] is None
+    # The same value, none, one without a value or for another connection: blocked.
+    for setting in ["Example: 2026-12-24", "", "example", "2026-12-25", "other 2026-12-25"]:
+        await read([rejected], BANK_UNLOCKED=setting)
+        assert len(calls) == 2, setting
+    lifted = await read([{"status": "ok", "rows": []}], BANK_UNLOCKED="other 1, example again")
+    assert lifted["error"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "change",
+    [{"customer_id": LOGIN}, {"url": "https://BANK.example:443/fints"}],
+)
+async def test_same_login_written_differently_keeps_the_pin_block(tmp_path, monkeypatch, change):
+    calls = []
+    peer(monkeypatch, [{"status": "authentication_failed"}] * 2, calls)
+    for connection in (CONNECTION, CONNECTION | change):
+        made = build(
+            environment(tmp_path, BANK_CONNECTIONS=json.dumps([connection])),
+            httpx.AsyncClient(),
+            {},
+        )
+        assert (await made.bank.fetch("accounts", "example"))["error"]
+        made.portfolio.store.close()
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_shutdown_during_the_pin_check_starts_no_bridge(app, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(10)
+        return b"digest"
+
+    monkeypatch.setattr(service_module.hashlib, "pbkdf2_hmac", slow)
+    calls = []
+    peer(monkeypatch, [{"status": "ok", "rows": []}], calls)
+    read = asyncio.create_task(app.bank.fetch("accounts", "example"))
+    while not started.is_set():
+        await asyncio.sleep(0.001)
+    await app.bank.close()
+    release.set()
+    assert (await read)["error"] and calls == []
+
+
+@pytest.mark.anyio
+async def test_shutdown_while_the_bridge_starts_closes_it(app, monkeypatch):
+    fake = FakeBridge([{"status": "ok", "rows": []}])
+
+    async def start(fields):
+        await app.bank.close()
+        return fake
+
+    monkeypatch.setattr(Bridge, "start", start)
+    assert (await app.bank.fetch("accounts", "example"))["error"] and fake.closed
 
 
 @pytest.mark.anyio
@@ -1103,6 +1159,36 @@ async def test_reused_bank_reference_goes_into_review(app, monkeypatch, change):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("booked", "change", "reasons"),
+    [
+        ({}, {"amount": "300"}, ["different_settlement_amount"]),
+        ({}, {"currency": "USD"}, ["different_settlement_amount"]),
+        # The owner separated the costs: 2 * 120 + 7 + 3 is the bank's 250.
+        ({"price": 120, "fees": 7, "taxes": 3}, {}, []),
+        ({"price": 120}, {}, ["different_settlement_amount"]),
+    ],
+)
+async def test_other_settlement_amount_goes_into_review(app, monkeypatch, booked, change, reasons):
+    await _booked(app, monkeypatch)
+    (row,) = app.portfolio.store.all_transactions()
+    if booked:
+        app.portfolio.store.update_transaction(row["id"], booked)
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction(**change)]}])
+    await app.bank.fetch("depot_transactions", "example", ACCOUNT)
+    result = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert result["booking_proposals"] == []
+    assert [r["reason"] for r in result["requires_classification"]] == reasons
+
+
+def test_costs_reduce_a_sale_and_a_payout():
+    row = {"quantity": 2, "price": 100, "fees": 7, "taxes": 3, "unit": "EUR"}
+    assert service_module.fifo.settlement(row | {"type": "buy"}) == 210
+    assert service_module.fifo.settlement(row | {"type": "sell"}) == 190
+    assert service_module.fifo.settlement(row | {"type": "dividend"}) == 190
+
+
+@pytest.mark.anyio
 async def test_new_endpoint_or_login_proposes_no_booked_transaction(tmp_path, monkeypatch):
     first = build(environment(tmp_path), httpx.AsyncClient(), {})
     await _booked(first, monkeypatch)
@@ -1184,6 +1270,12 @@ def test_network_route_is_translated_for_the_bank_endpoint():
         ("https://10.1.2.3/fints", "10.0.0.0/8", True),
         ("https://11.1.2.3/fints", "10.0.0.0/8", False),
         ("https://bank.example/fints", "*", True),
+        ("https://bank.example/fints", "bank.example:443", True),
+        ("https://192.0.2.1/fints", "192.0.2.1:443", True),
+        ("https://192.0.2.1/fints", "192.0.2.1:8443", False),
+        ("https://[2001:db8::1]/fints", "[2001:db8::1]:443", True),
+        ("https://[2001:db8::1]/fints", "2001:db8::1", True),
+        ("https://[2001:db8::443]/fints", "2001:db8::443", True),
     ],
 )
 def test_no_proxy_exceptions(url, no_proxy, direct):

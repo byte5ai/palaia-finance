@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -62,7 +63,27 @@ class Connection(BaseModel):
         fields = self.bridge()
         for k in ("tan_method", "tan_media"):
             fields.pop(k, None)
+        # Left out or written out, the bank sees the same login.
+        if fields.get("customer_id") == fields["user_id"]:
+            del fields["customer_id"]
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+    @property
+    def login(self) -> str:
+        """What the bank counts rejected PINs for, whatever the address looks like."""
+        fields = self.bridge()
+        user = fields["user_id"]
+        login = [self.blz, user, fields.get("customer_id", user)]
+        return hashlib.sha256(json.dumps(login).encode()).hexdigest()
+
+    def unlock_marker(self, setting: str) -> str:
+        """This connection's value in bank_unlocked ("bank-a 2026-12-24, bank-b 2")."""
+        values = []
+        for entry in re.split(r"[,;\n]", setting):
+            name, _, value = entry.strip().replace(":", " ", 1).partition(" ")
+            if name.lower() == self.id and value.strip():
+                values.append(value.strip())
+        return ", ".join(values)
 
 
 @dataclass(repr=False)

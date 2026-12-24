@@ -190,6 +190,15 @@ def _amount(row: dict[str, Any]) -> float | None:
     return float(row["quantity"]) * float(row["price"]) / factor
 
 
+def settlement(row: dict[str, Any]) -> float | None:
+    """The money that moved: costs add to a buy and reduce a sale or payout."""
+    amount = _amount(row)
+    if amount is None:
+        return None
+    costs = float(row.get("fees") or 0) + float(row.get("taxes") or 0)
+    return amount + costs if row["type"] in OPENING else amount - costs
+
+
 def replay(rows: Iterable[dict[str, Any]]) -> Book:
     """Replay transactions in booking order (date, then ID).
 

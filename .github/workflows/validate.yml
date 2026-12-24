@@ -26,9 +26,10 @@ jobs:
         run: python3 -m pip install --user uv==0.13.6
 
       - name: Java bridge toolchain
+        # Preinstalled on the runner image; a package mirror can hang the job.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          test -x "$JAVA_HOME_21_X64/bin/javac"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
 
       - name: Install the locked dependencies
         run: uv sync --frozen
