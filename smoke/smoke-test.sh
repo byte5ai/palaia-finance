@@ -89,7 +89,10 @@ async def check():
     bridge = await Bridge.start({'product_id': probe, 'pin': 'invented-smoke-pin',
                                  'operation': 'unsupported'})
     answer = await bridge.receive()
-    assert answer == {'status': 'bank_error'}, answer
+    assert answer == {
+        'status': 'bank_error', 'return_codes': [], 'tan_methods': [],
+        'error_class': 'IllegalArgumentException',
+    }, answer
     assert probe not in json.dumps(answer)
     with zipfile.ZipFile('/opt/palaia-bank/lib/hbci4j-readonly.jar') as jar:
         assert 'org/kapott/hbci/GV/GVUebSEPA.class' not in jar.namelist()
