@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import runpy
 import sqlite3
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1308,3 +1310,27 @@ def test_release_smoke_test_requires_the_registration():
     release = (root / ".github/workflows/release.yml").read_text()
     assert "smoke/smoke-test.sh palaia-finance:ci --require-registration" in release
     assert "--require-registration" not in (root / ".github/workflows/ci.yml").read_text()
+
+
+@pytest.mark.parametrize(
+    ("codes", "waits", "succeeds"),
+    [([429, 503], [30, 30], True), ([404], [], False), ([429] * 4, [30, 30, 45], False)],
+)
+def test_throttled_library_download_is_repeated(monkeypatch, codes, waits, succeeds):
+    root = Path(__file__).resolve().parents[1]
+    download = runpy.run_path(str(root / "bank-bridge/prepare.py"))["download"]
+    url, left, slept = "https://repo.example/library.jar", list(codes), []
+
+    def urlopen(*_, **__):
+        if left:
+            raise urllib.error.HTTPError(url, left.pop(0), "", {"Retry-After": "30"}, None)
+        return io.BytesIO(b"library")
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", slept.append)
+    if succeeds:
+        assert download(url) == b"library"
+    else:
+        with pytest.raises(urllib.error.HTTPError):
+            download(url)
+    assert slept == waits
