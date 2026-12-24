@@ -733,7 +733,7 @@ service, without a live call; the unit rules from section 7 are covered there.
 | Market data | `coverage`, `search_instrument`, `quote`, `history`, `indicators` (SMA, EMA, RSI, MACD, Bollinger, ATR … computed from the fetched history; own implementation of the standard formulas, nothing taken from TradingView/Pine), `fx_convert`, `crypto_quote`, `crypto_history`, `crypto_portfolio` (CoinTracking) |
 | Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_add_transactions`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `price_supply` |
 | Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit` |
-| Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_sync_proposals` (differences to the portfolio) |
+| Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_cancel` (give up a pending approval), `bank_sync_proposals` (differences to the portfolio) |
 
 - Tool groups can be switched off one by one in the settings. Together with
   palaia's profiles, which hide tools per path (SPEC-105), this keeps the

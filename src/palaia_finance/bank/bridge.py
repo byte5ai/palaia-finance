@@ -12,10 +12,31 @@ RUNTIME = Path("/opt/palaia-bank")
 MAX_PENDING = 2
 TIMEOUT = 120
 APPROVAL_TTL = 600
+STATUSES = {
+    "ok",
+    "approval_needed",
+    "registration_rejected",
+    "authentication_failed",
+    "approval_unsupported",
+    "tan_method_missing",
+    "tan_media_missing",
+    "not_supported",
+    "too_many_rows",
+    "bank_error",
+}
 
 
 class BridgeError(Exception):
-    pass
+    """A status or a safe message; ``error_class`` names the cause, never its text."""
+
+    def __init__(self, message: str, error_class: str | None = None):
+        super().__init__(message)
+        self.error_class = error_class
+
+
+def approval_wait(event: dict) -> int:
+    """Seconds the bank asks to wait before the next status request."""
+    return max(0, min(APPROVAL_TTL, int(event.get("retry_after_seconds") or 0)))
 
 
 class Bridge:
@@ -41,6 +62,9 @@ class Bridge:
             "-XX:-HeapDumpOnOutOfMemoryError",
             "-XX:-CreateCoredumpOnCrash",
             "-Xlog:disable",
+            # Java refuses Basic credentials for an HTTPS tunnel by default; the
+            # credentials of palaia's route gateway are exactly that.
+            "-Djdk.http.auth.tunneling.disabledSchemes=",
             "-cp",
             f"{RUNTIME}/classes:{RUNTIME}/lib/*",
             "ai.palaia.finance.FinanceBridge",
@@ -66,31 +90,30 @@ class Bridge:
         import json
 
         try:
-            line = await asyncio.wait_for(self.process.stdout.readline(), TIMEOUT)
-            event = json.loads(line)
-            if not isinstance(event, dict) or event.get("status") not in {
-                "ok",
-                "approval_needed",
-                "registration_rejected",
-                "authentication_failed",
-                "approval_unsupported",
-                "tan_method_missing",
-                "tan_media_missing",
-                "not_supported",
-                "bank_error",
-            }:
+            try:
+                line = await asyncio.wait_for(self.process.stdout.readline(), TIMEOUT)
+            except ValueError:
+                # The answer exceeds the pipe's line limit.
+                event = {"status": "too_many_rows"}
+            else:
+                event = json.loads(line)
+            if not isinstance(event, dict) or event.get("status") not in STATUSES:
                 raise ValueError()
             if event["status"] == "approval_needed":
-                self.expiry = asyncio.get_running_loop().call_later(APPROVAL_TTL, self.expire)
+                self.expiry = asyncio.get_running_loop().call_later(
+                    # The bank's own waiting time does not eat into the owner's.
+                    approval_wait(event) + APPROVAL_TTL,
+                    self.expire,
+                )
             else:
                 await self.close()
             return event
         except asyncio.CancelledError:
             await self.close()
             raise
-        except Exception:
+        except Exception as exc:
             await self.close()
-            raise BridgeError("bridge_error") from None
+            raise BridgeError("bridge_error", type(exc).__name__) from None
 
     def expire(self) -> None:
         if self.process.returncode is None:

@@ -4,7 +4,11 @@
 # supervisor/policy.py). Needs only docker; the MCP client runs with the
 # image's own Python in a second container on the same network.
 #
-#   smoke/smoke-test.sh <image>
+#   smoke/smoke-test.sh <image> [--require-registration]
+#
+# --require-registration (release builds): the image must contain the FinTS
+# product registration; without it every owner would only read that it is
+# missing.
 #
 # Checks, in order: healthy with a brand-new volume, /data owned by 1000;
 # MCP tools/list (read-only market data and portfolio tools, portfolio write
@@ -16,7 +20,12 @@
 # Cleans up after itself.
 set -euo pipefail
 
-IMAGE="${1:?usage: smoke-test.sh <image>}"
+IMAGE="${1:?usage: smoke-test.sh <image> [--require-registration]}"
+case "${2:-}" in
+  "") REQUIRE_REGISTRATION=false ;;
+  --require-registration) REQUIRE_REGISTRATION=true ;;
+  *) echo "unknown option: $2" >&2; exit 2 ;;
+esac
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_ID="pfin-smoke-$$"
 NET="$RUN_ID-net"
@@ -80,7 +89,10 @@ async def check():
     bridge = await Bridge.start({'product_id': probe, 'pin': 'invented-smoke-pin',
                                  'operation': 'unsupported'})
     answer = await bridge.receive()
-    assert answer == {'status': 'bank_error'}, answer
+    assert answer == {
+        'status': 'bank_error', 'return_codes': [], 'tan_methods': [],
+        'error_class': 'IllegalArgumentException',
+    }, answer
     assert probe not in json.dumps(answer)
     with zipfile.ZipFile('/opt/palaia-bank/lib/hbci4j-readonly.jar') as jar:
         assert 'org/kapott/hbci/GV/GVUebSEPA.class' not in jar.namelist()
@@ -92,6 +104,11 @@ PY
 
 echo "== MCP over streamable HTTP"
 client "$MCP_URL" basic nosuchservice < "$HERE/client.py" || fail "MCP check"
+
+if [[ "$REQUIRE_REGISTRATION" == true ]]; then
+  echo "== the product registration is in the image"
+  client "$MCP_URL" registration < "$HERE/client.py" || fail "product registration"
+fi
 
 echo "== the portfolio writes to /data under the read-only root filesystem"
 client "$MCP_URL" book < "$HERE/client.py" || fail "portfolio booking"

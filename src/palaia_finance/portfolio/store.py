@@ -183,6 +183,11 @@ MIGRATIONS: tuple[str, ...] = (
         digest BLOB NOT NULL
     );
     """,
+    # 5: the value of the owner's setting bank_unlocked at the rejection; the
+    # block holds only while that setting is unchanged.
+    """
+    ALTER TABLE bank_pin_rejections ADD COLUMN unlocked TEXT NOT NULL DEFAULT '';
+    """,
 )
 
 
@@ -276,17 +281,22 @@ class Store:
 
     # ----------------------------------------------------------- portfolios
 
-    def bank_pin_rejection(self, connection: str) -> tuple[bytes, bytes] | None:
+    def bank_pin_rejection(self, connection: str, unlocked: str = "") -> tuple[bytes, bytes] | None:
+        """The rejected PIN's verifier, unless the owner has unlocked since."""
         row = self.conn.execute(
-            "SELECT salt, digest FROM bank_pin_rejections WHERE connection = ?", (connection,)
+            "SELECT salt, digest FROM bank_pin_rejections WHERE connection = ? AND unlocked = ?",
+            (connection, unlocked),
         ).fetchone()
         return (row["salt"], row["digest"]) if row else None
 
-    def reject_bank_pin(self, connection: str, salt: bytes, digest: bytes) -> None:
+    def reject_bank_pin(
+        self, connection: str, salt: bytes, digest: bytes, unlocked: str = ""
+    ) -> None:
         self.conn.execute(
-            "INSERT INTO bank_pin_rejections VALUES (?, ?, ?) "
-            "ON CONFLICT(connection) DO UPDATE SET salt = excluded.salt, digest = excluded.digest",
-            (connection, salt, digest),
+            "INSERT INTO bank_pin_rejections (connection, salt, digest, unlocked) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(connection) DO UPDATE SET "
+            "salt = excluded.salt, digest = excluded.digest, unlocked = excluded.unlocked",
+            (connection, salt, digest, unlocked),
         )
 
     def bank_snapshot(self, connection: str, account_id: str, operation: str, data: dict) -> None:

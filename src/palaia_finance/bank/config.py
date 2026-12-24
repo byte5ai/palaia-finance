@@ -123,13 +123,24 @@ def load_config(env: dict[str, str]) -> BankConfig:
     return BankConfig(connections, pins, product, problem)
 
 
-def redact(value, secrets: list[str]):
+#: Fields the bank or a third party writes freely. Amounts, IBANs, account
+#: numbers and references stay as they are: a PIN or login can equal some of
+#: their digits, and replacing those would falsify the data.
+FREE_TEXT = {"name", "text", "usage", "type"}
+
+
+def redact_text(value: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        value = value.replace(secret, "[redacted]")
+    return value
+
+
+def redact(value, secrets: list[str], *, free_text: bool = False):
+    """Remove secrets a bank echoed into free text, at any depth."""
     if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, "[redacted]")
-        return value
+        return redact_text(value, secrets) if free_text else value
     if isinstance(value, dict):
-        return {redact(k, secrets): redact(v, secrets) for k, v in value.items()}
+        return {k: redact(v, secrets, free_text=k in FREE_TEXT) for k, v in value.items()}
     if isinstance(value, list):
-        return [redact(v, secrets) for v in value]
+        return [redact(v, secrets, free_text=free_text) for v in value]
     return value

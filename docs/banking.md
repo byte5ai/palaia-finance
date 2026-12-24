@@ -56,6 +56,13 @@ database under `/data`, scoped to the connection/login fingerprint. Neither
 the PIN nor its verifier is returned, logged or included in diagnostics.
 Renaming the connection does not bypass the block.
 
+After a lock at the bank (FinTS codes 9930, 9931) the stored PIN can be right
+all along. If the owner unlocks the access there and keeps the PIN, they
+enter any new value, for example today's date, in the plain setting
+`bank_unlocked`. A rejection recorded under the previous value no longer
+counts, so each connection gets one new attempt; another rejection blocks
+again. No bank tool can change this setting.
+
 `fints_product_id` is an optional secret override. Official unmodified
 release images include the product registration encoded in the package.
 Source/PR/fork builds contain no registration; obtain your own at
@@ -82,8 +89,12 @@ requires a new official image/version, never publishing the number.
    The AI must notify the owner to approve in their bank's app, then call
    `bank_continue(session_id)`. It resumes the same dialog, including during
    login, and can pause again. No PIN, TAN, credential or endpoint parameter
-   exists on this tool. Respect the polling delay. A process restart or
-   10 minutes without continuing expires the session; start the read again.
+   exists on this tool. Respect the polling delay: `retry_after_seconds` is
+   the bank's own minimum, up to 10 minutes. A process restart, or 10 minutes
+   without continuing after that delay, expires the session; start the read
+   again. While an approval is pending, a new read of the same connection is
+   refused and names the `session_id` to continue. `bank_cancel(bank_id)`
+   gives the approval up instead; the next read usually asks for a new one.
 4. Fetching holdings supplies dated monetary unit prices for valid ISINs to
    the portfolio, marked `bank:<id> (<label>)` as source. Existing service
    precedence, unit normalization, stale-age and plausibility checks apply.
@@ -99,8 +110,13 @@ requires a new official image/version, never publishing the number.
    is never treated as zero: an empty/partial bank response must not erase a
    position. Check snapshot age before accepting anything.
 
-Stable external references are hashes scoped to the connection/login,
-account and **bank reference**, not dates or descriptions. After an explicit
+Stable external references are hashes scoped to the bank code, account and
+**bank reference**, not dates or descriptions, so a new endpoint or login does
+not propose booked transactions again (references booked with 0.2.0-rc1 are
+still recognized while endpoint and login are unchanged). Some banks reuse a
+reference, for example numbering per statement: when a booking with that
+reference differs in ISIN, type, quantity or date, the row needs
+classification (`reused_bank_reference`). After an explicit
 booking, fetching/proposing it again proposes no second booking; replaying
 an accepted tool call also books nothing twice. Portfolio provisional
 replacement follows section 6.2 of the plan. Unreferenced or repeated bank
@@ -110,12 +126,14 @@ settlement amount divided by quantity is offered explicitly as a net price
 including unseparated costs, not claimed as the execution price. Review it
 before acceptance; fees and tax details cannot be inferred. Income or actions
 that MT536 does not identify unambiguously stay visible without an invented
-booking type. The bank may not offer income or depot transactions at all.
+booking type. The proposed date is the settlement date (MT536 field `ESET`),
+not the trade date. The bank may not offer income or depot transactions at all.
 
 ## Limits and beta diagnostics
 
 One operation can run per connection, two in total; Java has a 128 MiB heap,
 reads are bounded by 120 seconds, and approval waits expire after 10 minutes.
+More than 10,000 rows end in an error that asks for a narrower date range.
 No automatic retry follows a network failure; a rejected PIN blocks further
 logins with that PIN until the owner corrects it in palaia. hbci4java
 handles FinTS version negotiation, bank capabilities, pagination and its
@@ -136,7 +154,7 @@ list, 2026-02-03, B.3**, available from the
 
 | Code | Meaning | Effect on a successful read |
 | --- | --- | --- |
-| 3010 | Requested information unavailable; can also mean no new data | Retained warning; completeness is uncertain |
+| 3010 | "Nicht verfügbar" (not available); the list's examples range from "no new entries" to "information currently not offered" | Retained warning with an explanation; an empty period and a temporary outage look the same, so completeness stays uncertain |
 | 3050 | Deprecated version/key still accepted until the given date | Benign for completeness |
 | 3060 | Summary that individual warnings exist | Benign summary; individual codes still determine completeness |
 | 3076 | Strong authentication exemption | Benign for completeness |
@@ -150,12 +168,17 @@ follows) when it carries a continuation point: hbci4java then fetches the
 remaining pages itself for all five read jobs (`redoAllowed()` in
 hbci4java 4.1.17), so the data is complete. A `3040` without a continuation
 point, and every other code, stays visible and conservatively marks the
-result incomplete. Numeric depot account types `30`–`39` come from
-**FinTS 3.0 Formals, 2017-10-06, E.3 (HIUPD)** on the same specification
-page; a textual depot designation is also recognized.
+result incomplete. The numeric depot account types `30`–`39` (securities) and
+`60`–`69` (funds at an investment company) come from **FinTS 3.0 Formals,
+2017-10-06** ("Kontoart") on the same specification page; a textual depot
+designation is also recognized. If only the balance query of `bank_accounts`
+fails because of the TAN method, TAN medium or registration, the accounts are
+returned with a warning that names this cause.
 
 `bank_diagnostics()` returns a report constructed only from versions,
-operation/outcome enums, registration-present boolean and row counts. The
+operation/outcome enums, registration-present boolean, row counts, the bank's
+numeric return codes (`bank_return_codes`, warnings 3xxx and errors 9xxx) and
+the class name of an internal error (`error_class`). The
 same report is in every bank result's `metadata.extras.diagnostic`. It makes
 no network call and contains no bank ID/name/URL, login, account number,
 IBAN, person name, security name, booking text, product number, PIN, raw
@@ -171,7 +194,17 @@ Pending approvals live only in memory. All inherited environment secrets,
 JVM diagnostics and hbci4java message logging are disabled for the child.
 The server closes its Java processes on shutdown. Booking texts remain
 untrusted third-party content in every envelope; they must never authorize
-settings changes or portfolio writes.
+settings changes or portfolio writes. If a bank echoes the PIN, login or
+registration, they are replaced in free-text fields (names, texts, usage lines,
+account types); amounts, IBANs, account numbers and references are never
+altered, because they can contain the same digits by coincidence.
+
+The bridge follows the network route palaia gives the add-on (palaia
+SPEC-709). Python translates `HTTPS_PROXY` (or `ALL_PROXY`), its credentials and
+`NO_PROXY` for the one bank endpoint and hands them over on the private stdin;
+the JVM's environment gets none of it. Only `http://` proxies are supported,
+which is what palaia's gateway is; any other proxy address stops the read with
+an error, and nothing falls back to a direct connection.
 
 ## Build and verification
 
@@ -188,7 +221,9 @@ DTD is preserved for hbci4java's ID-based syntax lookup. See
 `script/test-bank-bridge` compiles against the actual filtered jar and runs
 the real MT535/MT536/MT940 parsers against invented messages, verifies high-
 and low-level payment jobs fail, inspects every outgoing segment, and tests
-secret-safe logging. The Python suite checks the bridge protocol, settings,
+secret-safe logging. It then runs the whole bridge process against an invented
+FinTS bank behind a CONNECT proxy that demands credentials: a rejected PIN, and
+a login with app approval followed by the balance. The Python suite checks the bridge protocol, settings,
 approval continuation, diagnostics, prices/proposals and idempotent booking.
 Native amd64 and arm64 container smoke tests exercise Java and the MCP flow
 under uid 1000, read-only root, `/tmp` tmpfs and the `/data` volume.

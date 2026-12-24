@@ -1,6 +1,8 @@
 package ai.palaia.finance;
 
 import java.io.*;
+import java.net.Authenticator;
+import java.net.PasswordAuthentication;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -42,6 +44,12 @@ public final class FinanceBridge {
       Set.of("3050", "3060", "3076", "3920", "3955", "3956");
   static final Set<String> warningCodes = new TreeSet<>();
   static final Set<String> balanceWarnings = new LinkedHashSet<>();
+  // Every warning and error code, for the diagnostic report only.
+  static final Set<String> returnCodes = new TreeSet<>();
+  static String causeClass;
+  static final List<Object> tanMethods = new ArrayList<>();
+  static final int MAX_ROWS = 10_000;
+  static final int MAX_APPROVAL_WAIT = 600;
   static Map<String, String> request;
   static int approvals;
 
@@ -62,12 +70,6 @@ public final class FinanceBridge {
     if (x instanceof Collection<?> c)
       return "[" + String.join(",", c.stream().map(FinanceBridge::json).toList()) + "]";
     String s = x.toString();
-    // Defence in depth for bank-controlled strings, including message dumps.
-    if (request != null)
-      for (String key : List.of("pin", "product_id", "user_id", "customer_id")) {
-        String secret = request.get(key);
-        if (secret != null && !secret.isEmpty()) s = s.replace(secret, "[redacted]");
-      }
     StringBuilder b = new StringBuilder("\"");
     for (char ch : s.toCharArray()) {
       if (ch == '"' || ch == '\\') b.append('\\').append(ch);
@@ -75,6 +77,23 @@ public final class FinanceBridge {
       else b.append(ch);
     }
     return b.append('"').toString();
+  }
+
+  /**
+   * Defence in depth for text the bank or a third party writes freely. Never for amounts, IBANs,
+   * account numbers or references: a PIN or login can equal some of their digits.
+   */
+  static String text(String s) {
+    if (s == null || request == null) return s;
+    for (String key : List.of("pin", "product_id", "user_id", "customer_id")) {
+      String secret = request.get(key);
+      if (secret != null && !secret.isEmpty()) s = s.replace(secret, "[redacted]");
+    }
+    return s;
+  }
+
+  static List<String> text(List<String> lines) {
+    return lines == null ? null : lines.stream().map(FinanceBridge::text).toList();
   }
 
   static void emit(Object value) {
@@ -110,15 +129,29 @@ public final class FinanceBridge {
 
   static String accountId(Konto k) {
     // Opaque within this connection, stable across fetches; no substring of a number.
+    // Some banks list accounts by IBAN only; those would otherwise share one ID.
+    String key = k.blz + ":" + k.number + ":" + k.subnumber;
+    if (blank(k.number)) key += ":" + k.iban + (blank(k.iban) ? ":" + k.type + ":" + k.name : "");
     try {
       byte[] d =
           java.security.MessageDigest.getInstance("SHA-256")
-              .digest(
-                  (k.blz + ":" + k.number + ":" + k.subnumber).getBytes(StandardCharsets.UTF_8));
+              .digest(key.getBytes(StandardCharsets.UTF_8));
       return HexFormat.of().formatHex(d).substring(0, 24);
     } catch (Exception e) {
       throw new IllegalStateException();
     }
+  }
+
+  static boolean blank(String s) {
+    return s == null || s.isBlank();
+  }
+
+  /** Whether a balance answer names this account; it may lack the number or the IBAN. */
+  static boolean sameAccount(Konto listed, Konto answered) {
+    if (accountId(listed).equals(accountId(answered))) return true;
+    return (blank(listed.number) || blank(answered.number))
+        && !blank(listed.iban)
+        && listed.iban.equals(answered.iban);
   }
 
   static Map<String, Object> account(Konto k) {
@@ -130,7 +163,7 @@ public final class FinanceBridge {
         "number",
         k.number,
         "type",
-        k.type,
+        text(k.type),
         "currency",
         k.curr,
         "balance",
@@ -154,7 +187,11 @@ public final class FinanceBridge {
 
   static void returns(HBCIStatus status) {
     if (status == null) return;
+    // hbci4java hides connection and parser failures here, not in getCause().
+    if (causeClass == null)
+      for (Exception e : status.getExceptions()) causeClass = errorClass(e);
     for (HBCIRetVal r : status.getRetVals()) {
+      if (r.code != null && r.code.matches("[39][0-9]{3}")) returnCodes.add(r.code);
       String text = r.text == null ? "" : r.text.toLowerCase(Locale.ROOT);
       if (r.isError()
           && (text.contains("produkt") || text.contains("product") || text.contains("registrier")))
@@ -212,6 +249,8 @@ public final class FinanceBridge {
   }
 
   static Object result(List<Object> rows) {
+    if (rows.size() > MAX_ROWS)
+      return obj("status", "too_many_rows", "return_codes", new ArrayList<>(returnCodes));
     return obj(
         "status",
         failures.contains("authentication_failed") ? "authentication_failed" : "ok",
@@ -221,13 +260,18 @@ public final class FinanceBridge {
         new ArrayList<>(failures),
         "warning_codes",
         new ArrayList<>(warningCodes),
+        "return_codes",
+        new ArrayList<>(returnCodes),
+        "tan_methods",
+        tanMethods,
         "balance_unavailable",
         new ArrayList<>(balanceWarnings));
   }
 
   static boolean balanceEligible(Konto k) {
-    // HIUPD's numeric account type, FinTS 3.0 Formals E.3: 30-39 = depot.
-    if (k.acctype != null && k.acctype.matches("3[0-9]")) return false;
+    // HIUPD's numeric account type, FinTS 3.0 Formals: 30-39 = securities depot,
+    // 60-69 = fund depot at an investment company.
+    if (k.acctype != null && k.acctype.matches("[36][0-9]")) return false;
     if (k.type != null && k.type.toLowerCase(Locale.ROOT).contains("depot")) return false;
     return (k.iban != null || k.number != null)
         && (k.allowedGVs == null || k.allowedGVs.isEmpty() || k.allowedGVs.contains("HKSAL"));
@@ -240,6 +284,7 @@ public final class FinanceBridge {
       Supplier<HBCIExecStatus> execute) {
     List<Object> rows = new ArrayList<>();
     Map<HBCIJob, Map<String, Object>> balances = new LinkedHashMap<>();
+    Map<HBCIJob, Konto> asked = new HashMap<>();
     for (Konto k : accounts) {
       Map<String, Object> row = account(k);
       rows.add(row);
@@ -248,6 +293,7 @@ public final class FinanceBridge {
         HBCIJob j = balanceJob.apply(k);
         j.addToQueue();
         balances.put(j, row);
+        asked.put(j, k);
       } catch (RuntimeException e) {
         exception(e);
         balanceWarnings.add(accountId(k));
@@ -268,7 +314,7 @@ public final class FinanceBridge {
         returns(r.getJobStatus());
         if (r.isOK() && r instanceof GVRSaldoReq x) {
           for (var b : x.getEntries()) {
-            if (b.konto == null || !accountId(b.konto).equals(row.get("account_id"))) continue;
+            if (b.konto == null || !sameAccount(asked.get(entry.getKey()), b.konto)) continue;
             if (b.ready == null || b.ready.value == null) continue;
             row.put("balance", val(b.ready.value));
             row.put("balance_currency", curr(b.ready.value));
@@ -291,6 +337,57 @@ public final class FinanceBridge {
             "tan_media_missing",
             "not_supported")) if (failures.contains(f)) return f;
     return "bank_error";
+  }
+
+  /** The innermost cause: a class name only, since messages can contain secrets. */
+  static String errorClass(Throwable t) {
+    Set<Throwable> seen = new HashSet<>();
+    while (t.getCause() != null && seen.add(t)) t = t.getCause();
+    String name = t.getClass().getName();
+    return name.substring(name.lastIndexOf('.') + 1);
+  }
+
+  static Object failed(Throwable e) {
+    exception(e);
+    return obj(
+        "status",
+        failure(),
+        "return_codes",
+        new ArrayList<>(returnCodes),
+        "error_class",
+        causeClass == null ? errorClass(e) : causeClass,
+        "tan_methods",
+        tanMethods);
+  }
+
+  /** The bank endpoint's way out when palaia routes the add-on through its gateway. */
+  static void route() {
+    String host = request.get("proxy_host");
+    if (host == null) return;
+    System.setProperty("https.proxyHost", host);
+    System.setProperty("https.proxyPort", request.get("proxy_port"));
+    // Python decided that this endpoint takes the proxy; no JVM default exceptions.
+    System.setProperty("http.nonProxyHosts", "");
+    String user = request.get("proxy_user");
+    if (user == null) return;
+    char[] password = request.getOrDefault("proxy_password", "").toCharArray();
+    Authenticator.setDefault(
+        new Authenticator() {
+          @Override
+          protected PasswordAuthentication getPasswordAuthentication() {
+            // Never answer the bank's server with the gateway's credentials.
+            return getRequestorType() == RequestorType.PROXY
+                ? new PasswordAuthentication(user, password)
+                : null;
+          }
+        });
+  }
+
+  static String productVersion() {
+    // HKVVB allows five characters: the release number without a suffix.
+    String version = request.getOrDefault("version", "").split("-")[0];
+    if (version.length() > 5) version = version.substring(0, version.lastIndexOf('.'));
+    return version.isEmpty() || version.length() > 5 ? "0" : version;
   }
 
   static class Callback extends AbstractHBCICallback {
@@ -331,6 +428,12 @@ public final class FinanceBridge {
           break;
         case NEED_PT_SECMECH:
           answer = request.get("tan_method");
+          tanMethods.clear();
+          for (String option : ret.toString().split("\\|")) {
+            String[] parts = option.split(":", 2);
+            if (parts[0].matches("[0-9]{3}"))
+              tanMethods.add(obj("id", parts[0], "name", parts.length > 1 ? text(parts[1]) : ""));
+          }
           if (answer == null
               || Arrays.stream(ret.toString().split("\\|"))
                   .noneMatch(s -> s.startsWith(request.get("tan_method") + ":"))) {
@@ -351,9 +454,12 @@ public final class FinanceBridge {
           int wait = 0;
           if (reason == NEED_PT_DECOUPLED_RETRY)
             try {
-              wait = Math.max(0, Math.min(120, Integer.parseInt(ret.toString())));
+              wait = Math.max(0, Integer.parseInt(ret.toString()));
             } catch (Exception ignored) {
             }
+          // hbci4java sleeps for whatever is left of this time after the answer, so
+          // Python must know all of it; a longer one cannot be waited out.
+          if (wait > MAX_APPROVAL_WAIT) throw new IllegalStateException();
           emit(obj("status", "approval_needed", "retry_after_seconds", wait));
           try {
             if (!"continue".equals(INPUT.readLine())) throw new IllegalStateException();
@@ -382,10 +488,14 @@ public final class FinanceBridge {
     }
   }
 
-  static String cacheValue(Object value) {
+  static String cacheValue(Object key, Object value) {
     String safe = value.toString();
-    for (String key : List.of("pin", "product_id")) {
-      String secret = request.get(key);
+    // Account data can contain the PIN's digits; altered, the next read would
+    // ask for another account.
+    if (key.toString()
+        .matches("(.*\\.)?(number|subnumber|iban|bic|blz|customerid|userid|sysid)")) return safe;
+    for (String name : List.of("pin", "product_id")) {
+      String secret = request.get(name);
       if (secret != null && !secret.isEmpty()) safe = safe.replace(secret, "[redacted]");
     }
     return safe;
@@ -399,6 +509,9 @@ public final class FinanceBridge {
       super(null, 0);
       this.cache = cache;
       setCheckCert(true);
+      // hbci4java splits this value for every connection and fails on null. The
+      // proxy itself, if any, is set for the whole process in route().
+      setProxy("");
       setCountry("DE");
       setBLZ(request.get("blz"));
       setHost(request.get("url"));
@@ -438,9 +551,9 @@ public final class FinanceBridge {
             cache.getParent(), PosixFilePermissions.fromString("rwx------"));
         Properties all = new Properties();
         if (getBPD() != null)
-          getBPD().forEach((k, v) -> all.setProperty("bpd." + k, cacheValue(v)));
+          getBPD().forEach((k, v) -> all.setProperty("bpd." + k, cacheValue(k, v)));
         if (getUPD() != null)
-          getUPD().forEach((k, v) -> all.setProperty("upd." + k, cacheValue(v)));
+          getUPD().forEach((k, v) -> all.setProperty("upd." + k, cacheValue(k, v)));
         all.setProperty("sysid", getSysId());
         all.setProperty("sigid", getSigId().toString());
         Path temp = Files.createTempFile(cache.getParent(), "cache-", ".tmp");
@@ -467,7 +580,7 @@ public final class FinanceBridge {
                 "wkn",
                 g.wkn,
                 "name",
-                g.name,
+                text(g.name),
                 "quantity",
                 val(g.saldo),
                 "quantity_type",
@@ -513,7 +626,7 @@ public final class FinanceBridge {
                   "wkn",
                   i.wkn,
                   "name",
-                  i.name,
+                  text(i.name),
                   "reference",
                   t.kundenreferenz,
                   "type",
@@ -531,7 +644,7 @@ public final class FinanceBridge {
                   "reversal",
                   t.storno,
                   "text",
-                  t.freitext_details,
+                  text(t.freitext_details),
                   "accrued_interest",
                   val(t.stueckzinsen),
                   "quantity_type",
@@ -561,9 +674,9 @@ public final class FinanceBridge {
               "reversal",
               t.isStorno,
               "text",
-              t.text,
+              text(t.text),
               "usage",
-              t.usage));
+              text(t.usage)));
     if (result.restMT940.length() > 0 || result.restMT942.length() > 0)
       failures.add("unparsed_data");
     return rows;
@@ -575,8 +688,9 @@ public final class FinanceBridge {
         .contains(request.get("operation"))) throw new IllegalArgumentException();
     Properties config = new Properties();
     config.setProperty("client.product.name", request.get("product_id"));
-    config.setProperty("client.product.version", "0.2.0");
+    config.setProperty("client.product.version", productVersion());
     config.setProperty("log.loglevel.default", "0");
+    route();
     HBCIUtils.init(config, new Callback());
     try (Passport p = new Passport(Path.of(request.get("cache")));
         HBCIHandler h = new HBCIHandler("300", p)) {
@@ -646,8 +760,7 @@ public final class FinanceBridge {
           || request.getOrDefault("pin", "").isBlank()) throw new IllegalStateException();
       emit(fetch());
     } catch (Throwable e) {
-      exception(e);
-      emit(obj("status", failure()));
+      emit(failed(e));
     }
   }
 }

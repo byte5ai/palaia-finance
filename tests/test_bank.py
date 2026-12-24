@@ -16,8 +16,10 @@ from mcp import Client
 
 from palaia_finance.app import build
 from palaia_finance.bank import bridge as bridge_module
+from palaia_finance.bank import service as service_module
 from palaia_finance.bank.bridge import Bridge, BridgeError
 from palaia_finance.bank.config import PIN_NOTICE, load_config
+from palaia_finance.bank.route import RouteError, proxy_fields
 from palaia_finance.bank.service import ERRORS
 from palaia_finance.bank.tools import READ_TOOLS, WRITE_TOOLS
 from palaia_finance.portfolio.models import InstrumentInput, PortfolioInput, TransactionInput
@@ -814,3 +816,403 @@ async def test_parallel_bank_reads_keep_diagnostics_with_their_own_result(app, m
     diagnostic = result["metadata"]["extras"]["diagnostic"]
     assert diagnostic["operation"] == result["data"]["operation"] == "holdings"
     assert diagnostic["rows"] == len(result["data"]["rows"]) == 1
+
+
+# ------------------------------------------------------------------ beta findings
+
+
+@pytest.mark.anyio
+async def test_lost_approval_names_its_session_and_can_be_cancelled(app, monkeypatch):
+    fake = peer(monkeypatch, [{"status": "approval_needed"}])
+    token = (await app.bank.fetch("accounts", "example"))["data"]["session_id"]
+    blocked = await app.bank.fetch("accounts", "example")
+    assert token in blocked["error"] and "bank_cancel" in blocked["error"]
+    assert (await app.bank.cancel("other"))["data"]["cancelled"] is False
+    assert not fake.closed
+    assert (await app.bank.cancel("example"))["data"]["cancelled"] is True
+    assert fake.closed and not app.bank.pending
+    peer(monkeypatch, [{"status": "ok", "rows": []}])
+    assert (await app.bank.fetch("accounts", "example"))["error"] is None
+
+
+@pytest.mark.anyio
+async def test_approval_being_continued_is_not_cancelled(app, monkeypatch):
+    fake = peer(monkeypatch, [{"status": "approval_needed"}])
+    token = (await app.bank.fetch("accounts", "example"))["data"]["session_id"]
+    fake.busy = True
+    assert (await app.bank.cancel("example"))["error"]
+    again = await app.bank.continue_(token)
+    assert again["error"] and app.bank.diagnostics()["data"]["status"] == "busy"
+    assert token in app.bank.pending and not fake.closed
+
+
+@pytest.mark.anyio
+async def test_long_bank_wait_is_reported_and_extends_the_session(monkeypatch):
+    delays = []
+    process = PipeProcess(b'{"status":"approval_needed","retry_after_seconds":300}\n')
+    loop = asyncio.get_running_loop()
+    original = loop.call_later
+
+    def call_later(delay, callback, *args, **kwargs):
+        if getattr(callback, "__name__", "") == "expire":
+            delays.append(delay)
+        return original(delay, callback, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "call_later", call_later)
+    bridge = Bridge(process)
+    await bridge.receive()
+    assert delays == [300 + bridge_module.APPROVAL_TTL]
+    await bridge.close()
+
+
+@pytest.mark.anyio
+async def test_continue_before_a_long_bank_wait_is_over_never_reaches_java(app, monkeypatch):
+    fake = peer(monkeypatch, [{"status": "approval_needed", "retry_after_seconds": 300}])
+    first = await app.bank.fetch("accounts", "example")
+    assert first["data"]["retry_after_seconds"] == 300
+    early = await app.bank.continue_(first["data"]["session_id"])
+    assert early["data"]["retry_after_seconds"] > 120
+    assert not fake.closed
+
+
+@pytest.mark.anyio
+async def test_owner_reset_lifts_the_block_of_an_unchanged_pin(tmp_path, monkeypatch):
+    calls = []
+
+    async def read(events, **extra):
+        made = build(environment(tmp_path, **extra), httpx.AsyncClient(), {})
+        peer(monkeypatch, events, calls)
+        result = await made.bank.fetch("accounts", "example")
+        made.portfolio.store.close()
+        return result
+
+    rejected = {"status": "authentication_failed"}
+    assert "bank_unlocked" in (await read([rejected]))["error"]
+    await read([rejected])
+    assert len(calls) == 1
+    # The new value allows exactly one more attempt with the same PIN.
+    await read([rejected], BANK_UNLOCKED="2026-12-24")
+    assert len(calls) == 2
+    await read([rejected], BANK_UNLOCKED="2026-12-24")
+    assert len(calls) == 2
+    assert (await read([{"status": "ok", "rows": []}], BANK_UNLOCKED="again"))["error"] is None
+
+
+@pytest.mark.anyio
+async def test_unstorable_pin_block_still_reports_the_rejection(app, monkeypatch):
+    calls = []
+    peer(monkeypatch, [{"status": "authentication_failed"}], calls)
+
+    def broken(*args):
+        raise sqlite3.OperationalError("invented disk failure")
+
+    monkeypatch.setattr(app.portfolio.store, "reject_bank_pin", broken)
+    result = await app.bank.fetch("accounts", "example")
+    assert result["error"] == ERRORS["authentication_failed"]
+    assert [w["code"] for w in result["warnings"]] == ["pin_block_not_stored"]
+    assert (await app.bank.fetch("accounts", "example"))["error"] == result["error"]
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_pin_hashing_leaves_the_loop_free_and_the_connection_reserved(app, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(10)
+        return b"digest"
+
+    monkeypatch.setattr(service_module.hashlib, "pbkdf2_hmac", slow)
+    calls = []
+    peer(monkeypatch, [{"status": "ok", "rows": []}], calls)
+    first = asyncio.create_task(app.bank.fetch("accounts", "example"))
+    while not started.is_set():
+        await asyncio.sleep(0.001)
+    # Reached only when the derivation does not run on the event loop.
+    second = await app.bank.fetch("accounts", "example")
+    release.set()
+    assert "already running" in second["error"]
+    assert (await first)["error"] is None
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
+async def test_balance_setup_errors_name_what_to_fix(app, monkeypatch):
+    peer(
+        monkeypatch,
+        [
+            {
+                "status": "ok",
+                "rows": [{"account_id": ACCOUNT, "balance": None}],
+                "warnings": ["tan_method_missing", "bank_warning"],
+                "tan_methods": [{"id": "920", "name": "Invented app"}],
+                "balance_unavailable": [ACCOUNT],
+            }
+        ],
+    )
+    result = await app.bank.fetch("accounts", "example")
+    warnings = {w["code"]: w["message"] for w in result["warnings"]}
+    assert warnings.keys() == {"tan_method_missing", "bank_warning", "balance_unavailable"}
+    assert "920 (Invented app)" in warnings["tan_method_missing"]
+
+
+@pytest.mark.anyio
+async def test_offered_tan_methods_listed_without_secrets(app, monkeypatch):
+    methods = [
+        {"id": "920", "name": f"Invented {PIN}\napp"},
+        {"id": "not-a-code", "name": "ignored"},
+        "ignored",
+        {"id": "942", "name": None},
+    ]
+    peer(monkeypatch, [{"status": "tan_method_missing", "tan_methods": methods}])
+    result = await app.bank.fetch("accounts", "example")
+    assert "920 (Invented [redacted] app), 942 ()" in result["error"]
+    assert "ignored" not in result["error"] and PIN not in result["error"]
+
+
+@pytest.mark.anyio
+async def test_diagnostics_carry_codes_and_error_class_only(app, monkeypatch):
+    peer(
+        monkeypatch,
+        [
+            {
+                "status": "bank_error",
+                "return_codes": ["9010", "3060", "9010", "0020", PIN, 9050],
+                "error_class": "ProcessException",
+            }
+        ],
+    )
+    await app.bank.fetch("accounts", "example")
+    report = app.bank.diagnostics()["data"]
+    assert report["bank_return_codes"] == ["3060", "9010"]
+    assert report["error_class"] == "ProcessException"
+    peer(monkeypatch, [{"status": "bank_error", "error_class": f"Invented text {PIN}"}])
+    await app.bank.fetch("accounts", "example")
+    report = app.bank.diagnostics()["data"]
+    assert report["bank_return_codes"] == [] and report["error_class"] is None
+
+
+@pytest.mark.anyio
+async def test_local_proposal_errors_are_not_reported_as_ok(app):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    for portfolio_id, status in [(99, "portfolio_missing"), (1, "snapshot_missing")]:
+        assert (await app.bank.proposals("example", ACCOUNT, portfolio_id))["error"]
+        assert app.bank.diagnostics()["data"]["status"] == status
+
+
+@pytest.mark.anyio
+async def test_too_many_rows_says_to_narrow_the_range(app, monkeypatch):
+    peer(monkeypatch, [{"status": "ok", "rows": [{}] * 10_001}])
+    result = await app.bank.fetch("transactions", "example", ACCOUNT)
+    assert result["error"] == ERRORS["too_many_rows"] and "date range" in result["error"]
+
+
+@pytest.mark.anyio
+async def test_answer_beyond_the_pipe_limit_is_too_many_rows():
+    process = PipeProcess(b"")
+    process.stdout = asyncio.StreamReader(limit=16)
+    process.stdout.feed_data(b"x" * 100 + b"\n")
+    process.stdout.feed_eof()
+    assert (await Bridge(process).receive())["status"] == "too_many_rows"
+    assert process.killed
+
+
+@pytest.mark.anyio
+async def test_end_date_is_checked_in_german_time(app, monkeypatch):
+    from datetime import UTC, date, datetime
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # 00:30 on the 25th in Germany, still the 24th in UTC.
+            return datetime(2026, 12, 24, 23, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(service_module, "datetime", Clock)
+    peer(monkeypatch, [{"status": "ok", "rows": []}])
+    today = await app.bank.fetch("transactions", "example", ACCOUNT, end=date(2026, 12, 25))
+    assert today["error"] is None
+    tomorrow = await app.bank.fetch("transactions", "example", ACCOUNT, end=date(2026, 12, 26))
+    assert "future" in tomorrow["error"]
+
+
+@pytest.mark.anyio
+async def test_shutdown_while_reads_run_closes_every_bridge(app):
+    bridges = [FakeBridge([]), FakeBridge([])]
+    for number, bridge in enumerate(bridges):
+        key = str(number)
+        app.bank.running[key] = bridge
+
+        async def close(bridge=bridge, key=key):
+            app.bank.running.pop(key)
+            bridge.closed = True
+
+        bridge.close = close
+    await app.bank.close()
+    assert all(b.closed for b in bridges)
+
+
+@pytest.mark.anyio
+async def test_secret_digits_in_structured_fields_stay(tmp_path, monkeypatch):
+    connection = CONNECTION | {"user_id": "1234567890"}
+    made = build(
+        environment(
+            tmp_path,
+            BANK_CONNECTIONS=json.dumps([connection]),
+            BANK_PINS=json.dumps({"example": "12345"}),
+        ),
+        httpx.AsyncClient(),
+        {},
+    )
+    iban = "DE79000000001234567890"
+    row = {"account_id": ACCOUNT, "number": "1234567890", "iban": iban, "type": "Echo 12345"}
+    peer(monkeypatch, [{"status": "ok", "rows": [row]}])
+    (account,) = (await made.bank.fetch("accounts", "example"))["data"]["rows"]
+    assert account["number"] == "1234567890" and account["iban"] == iban
+    assert account["type"] == "Echo [redacted]"
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction(reference="R-12345-7")]}])
+    result = await made.bank.fetch("depot_transactions", "example", ACCOUNT)
+    assert result["data"]["rows"][0]["reference"] == "R-12345-7"
+
+
+async def _booked(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+    await app.bank.fetch("depot_transactions", "example", ACCOUNT)
+    (booking,) = (await app.bank.proposals("example", ACCOUNT, 1))["data"]["booking_proposals"]
+    async with Client(create_server(app)) as client:
+        await client.call_tool(booking["tool"], booking["arguments"])
+    assert len(app.portfolio.store.all_transactions()) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "change", [{"quantity": "3"}, {"date": "2026-12-11"}, {"type": "sell"}, {"isin": OTHER}]
+)
+async def test_reused_bank_reference_goes_into_review(app, monkeypatch, change):
+    await _booked(app, monkeypatch)
+    same = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert same["booking_proposals"] == [] and same["requires_classification"] == []
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction(**change)]}])
+    await app.bank.fetch("depot_transactions", "example", ACCOUNT)
+    result = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert result["booking_proposals"] == []
+    assert [r["reason"] for r in result["requires_classification"]] == ["reused_bank_reference"]
+
+
+@pytest.mark.anyio
+async def test_new_endpoint_or_login_proposes_no_booked_transaction(tmp_path, monkeypatch):
+    first = build(environment(tmp_path), httpx.AsyncClient(), {})
+    await _booked(first, monkeypatch)
+    first.portfolio.store.close()
+    moved = CONNECTION | {"url": "https://new.bank.example/fints", "user_id": "new-login"}
+    second = build(
+        environment(tmp_path, BANK_CONNECTIONS=json.dumps([moved])), httpx.AsyncClient(), {}
+    )
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+    await second.bank.fetch("depot_transactions", "example", ACCOUNT)
+    result = (await second.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert result["booking_proposals"] == [] and result["requires_classification"] == []
+
+
+@pytest.mark.anyio
+async def test_bookings_made_with_the_release_candidate_stay_recognized(app, monkeypatch):
+    await _booked(app, monkeypatch)
+    (booked,) = app.portfolio.store.all_transactions()
+    fingerprint = app.bank.config.connections["example"].fingerprint
+    old = app.bank._reference(fingerprint, ACCOUNT, "EXAMPLE-1")
+    assert old != booked["external_ref"]
+    app.portfolio.store.update_transaction(booked["id"], {"external_ref": old})
+    result = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert result["booking_proposals"] == [] and result["requires_classification"] == []
+
+
+@pytest.mark.anyio
+async def test_local_quantities_of_one_isin_are_added_up(app, monkeypatch):
+    store = app.portfolio.store
+    store.add_portfolio("Example", None, "EUR", "transactions")
+    monkeypatch.setattr(store, "instrument", lambda _: {"isin": ISIN})
+    monkeypatch.setattr(
+        service_module.fifo,
+        "replay",
+        lambda _: SimpleNamespace(
+            positions=lambda: {
+                1: [SimpleNamespace(quantity=5)],
+                2: [SimpleNamespace(quantity=4), SimpleNamespace(quantity=3)],
+            }
+        ),
+    )
+    peer(monkeypatch, [{"status": "ok", "rows": [holding()]}])
+    monkeypatch.setattr(app.portfolio, "supply_price", _no_price)
+    await app.bank.fetch("holdings", "example", ACCOUNT)
+    assert (await app.bank.proposals("example", ACCOUNT, 1))["data"]["differences"] == []
+
+
+async def _no_price(_):
+    return {"data": {"changes": []}}
+
+
+GATEWAY = "http://add%2Don:key%40route@palaia-route:3128"
+
+
+def test_network_route_is_translated_for_the_bank_endpoint():
+    url = "https://bank.example/fints"
+    expected = {
+        "proxy_host": "palaia-route",
+        "proxy_port": "3128",
+        "proxy_user": "add-on",
+        "proxy_password": "key@route",
+    }
+    assert proxy_fields({"HTTPS_PROXY": GATEWAY}, url) == expected
+    assert proxy_fields({"https_proxy": GATEWAY, "HTTPS_PROXY": "http://other:1"}, url) == expected
+    assert proxy_fields({"HTTP_PROXY": GATEWAY}, url) == {}
+    assert proxy_fields({"HTTPS_PROXY": "http://proxy.example"}, url) == {
+        "proxy_host": "proxy.example",
+        "proxy_port": "80",
+    }
+
+
+@pytest.mark.parametrize(
+    ("url", "no_proxy", "direct"),
+    [
+        ("https://bank.example/fints", "localhost,.internal", False),
+        ("https://bank.example/fints", ".example", True),
+        ("https://bank.example/fints", "bank.example", True),
+        ("https://notbank.example/fints", "bank.example", False),
+        ("https://10.1.2.3/fints", "10.0.0.0/8", True),
+        ("https://11.1.2.3/fints", "10.0.0.0/8", False),
+        ("https://bank.example/fints", "*", True),
+    ],
+)
+def test_no_proxy_exceptions(url, no_proxy, direct):
+    fields = proxy_fields({"HTTPS_PROXY": GATEWAY, "NO_PROXY": no_proxy}, url)
+    assert (fields == {}) == direct
+
+
+@pytest.mark.parametrize("proxy", ["socks5://proxy.example:1080", "https://p.example", "http://:x"])
+def test_unusable_proxy_is_an_error_not_a_direct_connection(proxy):
+    with pytest.raises(RouteError):
+        proxy_fields({"HTTPS_PROXY": proxy}, "https://bank.example/fints")
+
+
+@pytest.mark.anyio
+async def test_route_reaches_the_bridge_and_an_unusable_one_stops_the_read(tmp_path, monkeypatch):
+    calls = []
+    peer(monkeypatch, [{"status": "ok", "rows": []}], calls)
+    routed = build(environment(tmp_path, HTTPS_PROXY=GATEWAY), httpx.AsyncClient(), {})
+    result = await routed.bank.fetch("accounts", "example")
+    assert calls[0]["proxy_host"] == "palaia-route" and calls[0]["proxy_password"] == "key@route"
+    assert "key@route" not in json.dumps(result)
+    broken = environment(tmp_path, HTTPS_PROXY="socks5://user:hidden@proxy.example")
+    result = await build(broken, httpx.AsyncClient(), {}).bank.fetch("accounts", "example")
+    assert "network route" in result["error"] and "hidden" not in json.dumps(result)
+    assert len(calls) == 1
+
+
+def test_release_smoke_test_requires_the_registration():
+    root = Path(__file__).resolve().parents[1]
+    release = (root / ".github/workflows/release.yml").read_text()
+    assert "smoke/smoke-test.sh palaia-finance:ci --require-registration" in release
+    assert "--require-registration" not in (root / ".github/workflows/ci.yml").read_text()

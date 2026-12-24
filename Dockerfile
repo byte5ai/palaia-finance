@@ -17,8 +17,10 @@ FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfe
 
 # uv installs exactly the versions in uv.lock; it stays in this stage.
 RUN pip install --no-cache-dir uv==0.13.6
+# openjdk-21 stays without a package version: Debian removes superseded versions
+# from its mirror, so a pin would break the build with every Java security fix.
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jdk-headless \
- && apt-get clean
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
@@ -43,7 +45,7 @@ RUN uv sync --frozen --no-dev --no-editable
 FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jre-headless \
- && apt-get clean
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/palaia-finance /opt/palaia-finance
 COPY --from=build /opt/palaia-bank /opt/palaia-bank
 
