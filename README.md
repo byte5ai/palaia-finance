@@ -5,7 +5,7 @@ It brings market data (prices, history and indicators for stocks, ETFs,
 currencies and crypto, from market data services you activate yourself) and
 your portfolio and watchlists, kept in palaia, for every AI app connected to
 palaia. The tools are made for your AI: they answer with complete structured
-data, not with text for people. Read-only FinTS bank access is implemented for the unreleased 0.2.0 beta; the plan is in
+data, not with text for people. Read-only FinTS bank access is a beta in the 0.2.0 release candidates; the plan is in
 [docs/plan.md](docs/plan.md).
 
 ## Market data tools
@@ -93,7 +93,7 @@ service that answered), `warnings` (each with a `code`, for example
 requires) and `error` (set instead of `data` when nothing could answer).
 Prices carry their currency and unit; London prices in pence say so.
 
-## Bank tools (FinTS beta, not released yet)
+## Bank tools (FinTS beta)
 
 | Tool | What it does |
 |---|---|
@@ -110,11 +110,13 @@ See [bank setup, approval and mapping limits](docs/banking.md) and the
 [bank-access terms of use](BANK-ACCESS-TERMS.md). Credentials and PIN belong
 only in palaia's secret settings; tools have no PIN/TAN argument. Bank texts
 are untrusted third-party content. Source/PR builds need their own secret
-`fints_product_id` and otherwise contact no bank. A bank-access release still
-requires a beta at several banks, legal review and the owner's go. The beta
-uses a release candidate image `ghcr.io/byte5ai/palaia-finance:0.2.0-rc<n>`,
-which carries the product registration; it is not in palaia's catalog.
-0.2.0-rc1 cannot connect to any bank; the beta needs 0.2.0-rc2 or later.
+`fints_product_id` and otherwise contact no bank.
+
+Bank access is offered as a beta in the release candidates
+`ghcr.io/byte5ai/palaia-finance:0.2.0-rc<n>`, from 0.2.0-rc3 on in palaia's
+catalog. It has been tested against an invented bank only: a real bank may
+answer differently, so compare the first results with your bank. The terms of
+use are a draft without legal review.
 
 ## Services and settings
 

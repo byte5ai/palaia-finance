@@ -104,18 +104,26 @@ def minimize(source: Path, target: Path) -> None:
             dst.writestr(name, data)
 
 
+CENTRAL = "https://repo.maven.apache.org/maven2/"
+#: Google's public mirror of Maven Central; the pinned checksum decides either way.
+MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+
 def download(url: str) -> bytes:
-    """Maven Central throttles shared build hosts for a moment (429) or is briefly down."""
-    for wait in (5, 15, 45, None):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - pinned HTTPS
-                return response.read()
-        except urllib.error.HTTPError as exc:
-            if wait is None or (exc.code != 429 and exc.code < 500):
-                raise
-            asked = exc.headers.get("Retry-After", "")
-            time.sleep(min(120, max(wait, int(asked) if asked.isdecimal() else 0)))
-    raise AssertionError("unreachable")
+    """Maven Central throttles shared build hosts (429); then the mirror answers."""
+    sources = [url, url.replace(CENTRAL, MIRROR)]
+    for wait in (5, 30, None):
+        for source in sources:
+            try:
+                with urllib.request.urlopen(source, timeout=60) as response:  # noqa: S310 - pinned HTTPS
+                    return response.read()
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429 and exc.code < 500:
+                    raise
+                failure = exc
+        if wait is not None:
+            time.sleep(wait)
+    raise failure
 
 
 def main() -> None:

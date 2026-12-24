@@ -1226,6 +1226,45 @@ async def test_new_endpoint_or_login_proposes_no_booked_transaction(tmp_path, mo
 
 
 @pytest.mark.anyio
+async def test_account_named_with_a_subaccount_later_keeps_its_bookings(app, monkeypatch):
+    iban, new = "DE79000000001234567890", "b" * 24
+
+    async def listed(*account_ids):
+        rows = [{"account_id": a, "iban": iban} for a in account_ids]
+        peer(monkeypatch, [{"status": "ok", "rows": rows}])
+        assert (await app.bank.fetch("accounts", "example"))["error"] is None
+
+    async def proposals(account_id):
+        peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+        await app.bank.fetch("depot_transactions", "example", account_id)
+        data = (await app.bank.proposals("example", account_id, 1))["data"]
+        return len(data["booking_proposals"])
+
+    await listed(ACCOUNT)
+    await _booked(app, monkeypatch)
+    assert await proposals(new) == 1
+    await listed(new)
+    assert await proposals(new) == 0
+    assert iban not in str(app.portfolio.store._all("SELECT * FROM bank_accounts"))
+    assert await proposals(ACCOUNT) == 0
+
+
+@pytest.mark.anyio
+async def test_accounts_once_listed_together_stay_distinct(app, monkeypatch):
+    iban, other = "DE79000000001234567890", "c" * 24
+    # The second listing no longer names the first account.
+    for account_ids in ([ACCOUNT, other], [other]):
+        rows = [{"account_id": a, "iban": iban} for a in account_ids]
+        peer(monkeypatch, [{"status": "ok", "rows": rows}])
+        await app.bank.fetch("accounts", "example")
+    await _booked(app, monkeypatch)
+    peer(monkeypatch, [{"status": "ok", "rows": [transaction()]}])
+    await app.bank.fetch("depot_transactions", "example", other)
+    data = (await app.bank.proposals("example", other, 1))["data"]
+    assert len(data["booking_proposals"]) == 1
+
+
+@pytest.mark.anyio
 async def test_bookings_made_with_the_release_candidate_stay_recognized(app, monkeypatch):
     await _booked(app, monkeypatch)
     (booked,) = app.portfolio.store.all_transactions()
@@ -1333,24 +1372,31 @@ def test_release_smoke_test_requires_the_registration():
 
 
 @pytest.mark.parametrize(
-    ("codes", "waits", "succeeds"),
-    [([429, 503], [30, 30], True), ([404], [], False), ([429] * 4, [30, 30, 45], False)],
+    ("codes", "asked", "waits", "succeeds"),
+    [
+        ([429], ["central", "mirror"], [], True),
+        ([429, 503], ["central", "mirror", "central"], [5], True),
+        ([404], ["central"], [], False),
+        ([429] * 6, ["central", "mirror"] * 3, [5, 30], False),
+    ],
 )
-def test_throttled_library_download_is_repeated(monkeypatch, codes, waits, succeeds):
+def test_throttled_library_download_uses_the_mirror(monkeypatch, codes, asked, waits, succeeds):
     root = Path(__file__).resolve().parents[1]
-    download = runpy.run_path(str(root / "bank-bridge/prepare.py"))["download"]
-    url, left, slept = "https://repo.example/library.jar", list(codes), []
+    prepare = runpy.run_path(str(root / "bank-bridge/prepare.py"))
+    names = {prepare["CENTRAL"] + "a.jar": "central", prepare["MIRROR"] + "a.jar": "mirror"}
+    left, slept, seen = list(codes), [], []
 
-    def urlopen(*_, **__):
+    def urlopen(url, **_):
+        seen.append(names[url])
         if left:
-            raise urllib.error.HTTPError(url, left.pop(0), "", {"Retry-After": "30"}, None)
+            raise urllib.error.HTTPError(url, left.pop(0), "", {}, None)
         return io.BytesIO(b"library")
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
     monkeypatch.setattr("time.sleep", slept.append)
     if succeeds:
-        assert download(url) == b"library"
+        assert prepare["download"](prepare["CENTRAL"] + "a.jar") == b"library"
     else:
         with pytest.raises(urllib.error.HTTPError):
-            download(url)
-    assert slept == waits
+            prepare["download"](prepare["CENTRAL"] + "a.jar")
+    assert (seen, slept) == (asked, waits)

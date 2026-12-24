@@ -188,6 +188,18 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE bank_pin_rejections ADD COLUMN unlocked TEXT NOT NULL DEFAULT '';
     """,
+    # 6: the IDs under which a bank listed an IBAN, hashed. The ID changes when
+    # the bank starts to name a subaccount; its bookings must stay recognized.
+    """
+    CREATE TABLE bank_accounts (
+        bank TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        iban TEXT NOT NULL,
+        first_listing INTEGER NOT NULL,
+        last_listing INTEGER NOT NULL,
+        PRIMARY KEY (bank, account_id)
+    );
+    """,
 )
 
 
@@ -302,6 +314,35 @@ class Store:
             "salt = excluded.salt, digest = excluded.digest, unlocked = excluded.unlocked",
             (connection, salt, digest, unlocked),
         )
+
+    def bank_accounts_listed(self, bank: str, accounts: dict[str, str]) -> None:
+        """Remember one complete listing: account ID to hashed IBAN."""
+        with self.transaction():
+            (last,) = self.conn.execute(
+                "SELECT COALESCE(MAX(last_listing), 0) FROM bank_accounts"
+            ).fetchone()
+            for account_id, iban in accounts.items():
+                self.conn.execute(
+                    "INSERT INTO bank_accounts VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(bank, account_id) DO UPDATE SET "
+                    "iban = excluded.iban, last_listing = excluded.last_listing",
+                    (bank, account_id, iban, last + 1, last + 1),
+                )
+
+    def other_bank_account_ids(self, bank: str, account_id: str) -> list[str]:
+        """The account's IDs before and after a change: same IBAN, one gone before
+        the other appeared. IDs that were ever listed together are distinct accounts."""
+        return [
+            row["account_id"]
+            for row in self._all(
+                "SELECT other.account_id FROM bank_accounts AS own JOIN bank_accounts AS other "
+                "ON other.bank = own.bank AND other.iban = own.iban "
+                "AND (other.last_listing < own.first_listing "
+                "OR own.last_listing < other.first_listing) "
+                "WHERE own.bank = ? AND own.account_id = ? ORDER BY other.last_listing DESC",
+                (bank, account_id),
+            )
+        ]
 
     def bank_snapshot(self, connection: str, account_id: str, operation: str, data: dict) -> None:
         self.conn.execute(

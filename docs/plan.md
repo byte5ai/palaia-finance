@@ -2,8 +2,9 @@
 
 Status, 2026-12-12: deliveries 1 (market data) and 2 (portfolio, supplied
 prices, watchlists) of section 10 are built and released in 0.1.0; delivery 3
-(bank access, section 8) is implemented on main for 0.2.0, unreleased, pending
-a beta at several banks, legal review and the owner's release approval. Not legal advice. **[checked]** means the
+(bank access, section 8) is offered as a beta in the 0.2.0 release candidates
+(owner's decision, 2026-12-24: no tests at real banks are possible beforehand);
+the legal review is open. Not legal advice. **[checked]** means the
 provider's terms or documentation were read on the date given, between
 2026-12-09 and 2026-12-11; **[unchecked]** means not yet verified against the
 source.
@@ -610,8 +611,8 @@ least because it holds the owner's memory with sensitive content.
     entirely invented bank messages and responses as fixtures; no recorded
     or anonymised bank/provider data is committed;
   - bank coverage comes from hbci4java's years of use, not from our tests;
-  - before bank access is released, a beta with owners at different banks
-    who run it against their own accounts and report through a diagnostic
+  - real banks are first reached by owners who use the beta (decided
+    2026-12-24; before, a beta was a condition for the release). They run it against their own accounts and report through a diagnostic
     report the add-on writes without PIN, account numbers or names. Our own
     accounts are one data point, not the target.
 
@@ -698,7 +699,7 @@ least because it holds the owner's memory with sensitive content.
   limit. A new registration requires a new version, invalidating build
   inputs; release and CI caches have separate scopes. No release/tag in
   this delivery. Terms are drafted in `BANK-ACCESS-TERMS.md`, linked from
-  README; multi-bank beta, legal review and owner go remain release gates.
+  README; legal review and owner go remain gates for 0.2.0 itself.
 
 ## 9. Architecture
 
@@ -785,10 +786,10 @@ service, without a live call; the unit rules from section 7 are covered there.
    Adapters in this delivery: all [checked] ones that meet the admission
    rules; the others once their terms are checked.
 2. **Portfolio, supplied prices and watchlists:** sections 6 and 7 complete.
-3. **Bank access:** section 8, implemented for 0.2.0 (unreleased), with
+3. **Bank access:** section 8, a beta in the 0.2.0 release candidates, with
    secret-only settings, a restricted hbci4java bridge, explicit portfolio
    proposals, diagnostics, protected image injection and terms of use.
-   Release only after a beta at several banks, legal review and the owner's go.
+   0.2.0 itself follows on the owner's go; the legal review is open.
 4. **Later:** price alerts, further services (exchange files if cleared).
    Interactive Brokers is connected in palaia, not here (section 4).
 
