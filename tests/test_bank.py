@@ -923,6 +923,23 @@ async def test_same_login_written_differently_keeps_the_pin_block(tmp_path, monk
 
 
 @pytest.mark.anyio
+async def test_connections_sharing_a_login_are_unlocked_once(tmp_path, monkeypatch):
+    calls = []
+    env = environment(
+        tmp_path,
+        BANK_CONNECTIONS=json.dumps([CONNECTION, CONNECTION | {"id": "twin"}]),
+        BANK_PINS=json.dumps({"example": PIN, "twin": PIN}),
+        BANK_UNLOCKED="example 1, twin 2",
+    )
+    for bank_id in ["example", "twin", "example", "twin"]:
+        made = build(env, httpx.AsyncClient(), {})
+        peer(monkeypatch, [{"status": "authentication_failed"}], calls)
+        assert (await made.bank.fetch("accounts", bank_id))["error"]
+        made.portfolio.store.close()
+    assert len(calls) == 1
+
+
+@pytest.mark.anyio
 async def test_shutdown_during_the_pin_check_starts_no_bridge(app, monkeypatch):
     import threading
 
@@ -1169,6 +1186,9 @@ async def test_reused_bank_reference_goes_into_review(app, monkeypatch, change):
         # The owner separated the costs: 2 * 120 + 7 + 3 is the bank's 250.
         ({"price": 120, "fees": 7, "taxes": 3}, {}, []),
         ({"price": 120}, {}, ["different_settlement_amount"]),
+        # 250.01 / 2 and a large amount that differs by nine euros.
+        ({"price": 125.005}, {}, []),
+        ({"price": 50000}, {"amount": "100009"}, ["different_settlement_amount"]),
     ],
 )
 async def test_other_settlement_amount_goes_into_review(app, monkeypatch, booked, change, reasons):

@@ -118,9 +118,11 @@ public final class BridgeTest {
             .equals(FinanceBridge.accountId(konto("1234567890", first.iban))),
         "an account listed by IBAN keeps its id once the bank names the number");
     Konto padded = konto("0000004711", null);
-    padded.subnumber = "";
-    check(FinanceBridge.accountId(padded).equals(FinanceBridge.accountId(konto("4711", null))),
-        "leading zeros and an empty subaccount do not change an id");
+    for (String none : new String[] {"", "00"}) {
+      padded.subnumber = none;
+      check(FinanceBridge.accountId(padded).equals(FinanceBridge.accountId(konto("4711", null))),
+          "leading zeros and an empty subaccount do not change an id");
+    }
     Konto sub = konto("4711", null);
     sub.subnumber = "01";
     check(!FinanceBridge.accountId(sub).equals(FinanceBridge.accountId(padded)),

@@ -214,7 +214,10 @@ class BankService:
         return f" Methods the bank offers: {', '.join(offered)}." if offered else ""
 
     def _unlocked(self, c: Connection) -> str:
-        return c.unlock_marker(self.settings.env.get("BANK_UNLOCKED", ""))
+        # Several connections can share a login; the block and its release are one.
+        setting = self.settings.env.get("BANK_UNLOCKED", "")
+        same = [o for o in self.config.connections.values() if o.login == c.login]
+        return ", ".join(filter(None, (o.unlock_marker(setting) for o in same)))
 
     async def _pin_verifier(self, c: Connection) -> tuple[bytes, bytes]:
         # A slow, salted verifier stays entirely inside Python and /data. Capture
@@ -587,11 +590,11 @@ class BankService:
         if price is None or row["amount"] is None or not row["currency"]:
             return True
         return booked["currency"] == row["currency"].upper() and math.isclose(
-            # The owner may have entered a rounded price per unit.
             price,
             abs(row["amount"]),
-            rel_tol=1e-4,
-            abs_tol=0.01,
+            rel_tol=0,
+            # One cent, and a price per unit entered with four decimals.
+            abs_tol=0.0101 + booked["quantity"] * 0.00005,
         )
 
     async def proposals(self, bank_id: str, account_id: str, portfolio_id: int) -> dict:

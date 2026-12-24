@@ -140,7 +140,7 @@ public final class FinanceBridge {
     String key = blz + ":";
     if (!blank(number))
       key += number.strip().replaceFirst("^0+(?=.)", "") + ":"
-          + (blank(k.subnumber) ? "" : k.subnumber.strip());
+          + (blank(k.subnumber) || k.subnumber.matches("[0\\s]+") ? "" : k.subnumber.strip());
     else key += blank(k.iban) ? "::" + k.type + ":" + k.name : "::" + k.iban;
     try {
       byte[] d =
