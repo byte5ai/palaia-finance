@@ -61,6 +61,10 @@ def _broken(change):
             "eodhd names the key 'massive_api_key'",
         ),
         (lambda e: _option(e, "kraken").update(secret="eodhd_api_key"), "kraken names the key"),
+        (
+            lambda e: _option(e, "cointracking").update(secret="cointracking_api_key"),
+            "cointracking names the key 'cointracking_api_key'",
+        ),
         (lambda e: _services(e).update(default="kraken, nosuch"), "'nosuch', which is no option"),
         (lambda e: e.pop("data_note"), "data_note"),
         (lambda e: e["translations"].pop("it"), "translations are"),

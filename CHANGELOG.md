@@ -4,6 +4,14 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Ticking CoinTracking in palaia's settings form shows both of its fields, the
+  API key and the API secret. Needs a palaia version that accepts several keys
+  for one service.
+
 ## [0.2.0-rc3] - 2026-12-24
 
 The first version with bank access in palaia's catalog, marked there as beta:
