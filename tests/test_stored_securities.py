@@ -649,6 +649,40 @@ async def test_a_new_identifier_drops_the_former_listing_unless_named(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_a_correction_of_symbol_and_isin_drops_name_and_price(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    market.search = [listing("AAA", name="Alpha")]
+    await buy(service, pid, symbol="AAA", exchange="XETR")
+    service.store.put_supplied_price(1, 110.0, "EUR", "EUR", "bank", "2026-12-08T10:00:00+00:00")
+    market.search = [listing("BBB", name="Beta", isin=BETA)]
+    out = await service.edit_instrument(1, {"isin": BETA, "symbol": "BBB", "exchange": "XETR"})
+    assert out["error"] is None
+    assert service.store.instrument(1)["name"] == "Beta"
+    assert service.store.supplied_price(1) is None
+
+
+@pytest.mark.anyio
+async def test_the_only_symbol_of_a_wkn_cannot_be_cleared(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    market.search = [listing("ABC", name="Alpha")]
+    await buy(service, pid, wkn="EXMPA0")
+    assert (await service.edit_instrument(1, {}, ["symbol"]))["error"]
+    assert service.store.instrument(1)["symbol"] == "ABC"
+
+
+@pytest.mark.anyio
+async def test_a_stored_wkn_inside_the_isin_a_search_finds_is_asked_about(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    await buy(service, pid, wkn="EXMPA0", symbol="OLD", exchange="XFRA")
+    market.search = [listing("ABC", name="Alpha", isin=ALPHA)]
+    assert "instrument 1 (" in (await buy(service, pid, symbol="ABC"))["error"]
+    assert held(service, pid) == {1: 10}
+
+
+@pytest.mark.anyio
 async def test_a_wkn_alone_is_corrected_through_the_search(tmp_path):
     service, market = make(tmp_path)
     pid = await new_portfolio(service)
@@ -738,6 +772,18 @@ async def test_a_split_in_one_portfolio_ends_the_old_price_everywhere(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_a_split_recorded_ahead_ends_the_old_price_too(tmp_path):
+    """Its new quantity counts at once."""
+    service, _ = make(tmp_path)
+    pid = await new_portfolio(service)
+    await buy(service, pid, isin=ALPHA)
+    await _supply(service, 110.0, datetime(2026, 12, 9, 12, tzinfo=UTC))
+    await service.corporate_action(pid, InstrumentInput(isin=ALPHA), date(2026, 12, 10), 1, 10)
+    (portfolio,) = (await service.portfolio_list(pid))["data"]["portfolios"]
+    assert portfolio["positions"][0]["value"] is None
+
+
+@pytest.mark.anyio
 async def test_a_price_of_german_midnight_belongs_to_the_new_day(tmp_path):
     service, _ = make(tmp_path)
     service.today = lambda: date(2026, 12, 10)
@@ -802,7 +848,7 @@ async def test_a_final_booking_replaces_the_later_dated_provisional_one(tmp_path
     out = await service.add_transactions(
         pid, [item(7, provisional=True), item(6, external_ref="R1")]
     )
-    assert [r["status"] for r in out["data"]["results"]] == ["booked", "replaced_provisional"]
+    assert [r["status"] for r in out["data"]["results"]] == ["superseded", "booked"]
     assert held(service, pid) == {1: 10}
 
 
@@ -841,10 +887,59 @@ async def test_only_the_same_security_is_brought_forward_in_a_batch(tmp_path):
         "booked",
         "booked",
         "booked",
+        "superseded",
         "booked",
-        "replaced_provisional",
     ]
     assert held(service, pid) == {coin: 11}
+
+
+@pytest.mark.anyio
+async def test_a_batch_supersedes_only_the_one_booking_replaced(tmp_path):
+    service, _ = make(tmp_path)
+    foreign = isin("US000000011")
+
+    def item(kind: str, day: int, inst: dict[str, Any], **kw: Any) -> TransactionInput:
+        return TransactionInput(
+            portfolio_id=1,
+            instrument=InstrumentInput(**inst),
+            type=kind,
+            date=date(2026, 1, day),
+            quantity=10,
+            price=10.0,
+            currency="EUR",
+            **kw,
+        )
+
+    async def run(*items: TransactionInput) -> list[str]:
+        out = await service.add_transactions(1, list(items))
+        return [r["status"] for r in out["data"]["results"]]
+
+    pid = await new_portfolio(service)
+    # The final booking names the security by its WKN alone.
+    service.router.active[0].search = [listing("ABC", name="Alpha")]
+    first = item("buy", 7, {"isin": foreign, "wkn": "EXMPA0"}, provisional=True)
+    assert await run(first, item("buy", 6, {"wkn": "EXMPA0"}, external_ref="R1")) == [
+        "superseded",
+        "booked",
+    ]
+    assert held(service, pid) == {1: 10} and service.store.instrument(1)["isin"] == foreign
+
+    # A repeated reference books nothing, so it replaces nothing either.
+    coin = {"coin": "XMP"}
+    assert await run(item("buy", 4, coin), item("sell", 5, coin, external_ref="R2")) == [
+        "booked",
+        "booked",
+    ]
+    assert await run(
+        item("buy", 6, coin),
+        item("sell", 7, {"instrument_id": 2}, provisional=True),
+        item("sell", 5, coin, external_ref="R2"),
+    ) == ["booked", "booked", "duplicate"]
+    assert held(service, pid) == {1: 10}
+
+    # Two provisional ones match: which is meant is unknown.
+    twice = [item("buy", d, coin, provisional=True) for d in (21, 22)]
+    assert await run(*twice, item("buy", 20, coin, external_ref="R3")) == ["booked"] * 3
 
 
 @pytest.mark.anyio

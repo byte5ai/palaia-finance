@@ -375,6 +375,7 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         here. Items are booked by date, on one day buys and deliveries in
         first, so a list with the newest booking first is fine. data.results
         has one entry per item, in the order given: status booked, replaced_provisional,
+        superseded (a provisional one whose final booking is in the list too),
         duplicate (refused, with the existing transaction) or failed (with
         the error); a failed item does not stop the others. Run it again with
         the same external references and nothing is booked twice."""

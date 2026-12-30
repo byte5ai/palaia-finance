@@ -522,6 +522,7 @@ class PortfolioService:
         or listing found, the same symbol without exchange, the same name."""
         listings = fields.get("_listings") or []
         isins = {m["isin"] for m in listings if m.get("isin")} | {fields.get("isin")} - {None}
+        wkns = {wkn_of(i) for i in isins} - {None}
         figis = {m["figi"] for m in listings if m.get("figi")}
         pairs = {_pair(m.get("symbol"), m.get("exchange")) for m in listings}
         pairs.add(_pair(fields.get("symbol"), fields.get("exchange")))
@@ -540,7 +541,12 @@ class PortfolioService:
             if row["kind"] != "security" or row["id"] in former or contradict(row, fields):
                 continue
             figi, stored, stored_symbols = self._marks(row)
-            same = row["isin"] in isins or (figi and figi in figis) or pairs & stored
+            same = (
+                row["isin"] in isins
+                or row["wkn"] in wkns
+                or (figi and figi in figis)
+                or pairs & stored
+            )
             alike = other_than is None and (
                 ((bare(row) or bare(fields)) and symbols & stored_symbols)
                 or (
@@ -856,7 +862,8 @@ class PortfolioService:
 
             after = {**row, **fields}
             dropped = False
-            if fields.get("isin") or (fields.get("wkn") and not after["isin"]):
+            keyed = bool(fields.get("isin") or (fields.get("wkn") and not after["isin"]))
+            if keyed:
                 # A new ISIN or WKN decides which security it is. The former
                 # symbol can be another one's, so it stays only when named again.
                 for k in idents:
@@ -873,6 +880,7 @@ class PortfolioService:
             another = (
                 dropped
                 or replaced("isin")
+                or (keyed and any(replaced(k) for k in idents))
                 or (not after["isin"] and replaced("wkn"))
                 or (
                     not (after["isin"] or after["wkn"])
@@ -921,6 +929,8 @@ class PortfolioService:
                 fields["resolved_by"] = "caller"
             found = await self._look_up_again(call, {**row, **fields}, now=True)
             found = {k: v for k, v in found.items() if k not in given or given[k] is None}
+            for name in clear:
+                found.pop(name, None)
             if not any((merged[k] or found.get(k)) for k in ("isin", "symbol")):
                 raise PortfolioError(
                     f"No active service could resolve the WKN {merged['wkn']}; a security needs "
@@ -932,8 +942,6 @@ class PortfolioService:
                     f"No active service could resolve {instrument_label({**row, **fields})}; "
                     "stored as given.",
                 )
-            for name in clear:
-                found.pop(name, None)
             with store.transaction():
                 price = store.supplied_price(instrument_id) if another else None
                 if moved:
@@ -1154,7 +1162,9 @@ class PortfolioService:
     ) -> dict[str, Any]:
         """Book many transactions by date, on one day those that add units
         first, whatever order a statement lists them in (plan 6.2). Each item
-        stands alone, so one that fails leaves the others booked. ``items``
+        stands alone, so one that fails leaves the others booked. A
+        provisional one whose final booking, listed after it, has the earlier
+        date and is booked already, is not booked any more. ``items``
         holds a validated input or the reason an item is invalid; the results
         keep the order of the items."""
 
@@ -1162,53 +1172,13 @@ class PortfolioService:
             index, item = entry
             if isinstance(item, str):
                 return date.min, False, index
-            day = item.date
-            if item.provisional:
-                # Before the final booking further down that replaces it.
-                finals = [
-                    f.date
-                    for f in items[index + 1 :]
-                    if not isinstance(f, str) and replaces(f, item)
-                ]
-                day = min([day, *finals])
-            return day, item.type not in fifo.OPENING, index
-
-        window = timedelta(days=self.settings.provisional_match_days)
-
-        def identity(inst: InstrumentInput) -> tuple[Any, ...]:
-            """Equal only for what is certainly the same instrument."""
-            if inst.instrument_id:
-                return "stored", inst.instrument_id
-            coin = inst.coin.strip().upper() if inst.coin else None
-            row = self.store.find_instrument(
-                isin=inst.isin,
-                wkn=inst.wkn,
-                symbol=inst.symbol,
-                exchange=inst.exchange,
-                coin=coin,
-            )
-            if row is not None:
-                return "stored", int(row["id"])
-            if coin:
-                return "coin", coin
-            wkn = wkn_of(inst.isin) or (None if inst.isin else inst.wkn)
-            if wkn:
-                return "wkn", wkn
-            return ("isin", inst.isin) if inst.isin else ("listing", inst.symbol, inst.exchange)
-
-        def replaces(final: TransactionInput, first: TransactionInput) -> bool:
-            return (
-                bool(final.external_ref)
-                and not final.provisional
-                and final.type == first.type
-                and fifo._eq(final.quantity, first.quantity)
-                and abs(final.date - first.date) <= window
-                and identity(final.instrument) == identity(first.instrument)
-            )
+            return item.date, item.type not in fifo.OPENING, index
 
         async def run(call: Call) -> Any:
             self._writable(portfolio_id)
             results: list[dict[str, Any]] = []
+            #: Final bookings new in this batch that replaced nothing yet.
+            finals: dict[int, dict[str, Any]] = {}
             for index, item in sorted(enumerate(items), key=when):
                 entry: dict[str, Any] = {"index": index}
                 if isinstance(item, str):
@@ -1217,7 +1187,15 @@ class PortfolioService:
                     continue
                 item_call = Call()
                 try:
-                    out = await self.book(item_call, item)
+                    final = await self._final_of(index, items, finals)
+                    if final is None:
+                        out = await self.book(item_call, item)
+                    else:
+                        # What it says about the security is still kept.
+                        resolved = await self.resolve(item_call, item.instrument)
+                        with self.store.transaction():
+                            _, added = self.materialize(resolved)
+                        out = {"changes": [added] if added else []}
                 except (PortfolioError, StoreError, fifo.FifoError, ValueError) as exc:
                     entry.update(status="failed", error=str(exc))
                     results.append(entry)
@@ -1230,12 +1208,24 @@ class PortfolioService:
                 for name in item_call.services:
                     if name not in call.services:
                         call.services.append(name)
-                if "existing" in out:
+                if final is not None:
+                    done = finals.pop(final)
+                    entry.update(status="superseded", by=done["id"], changes=out["changes"])
+                elif "existing" in out:
                     entry.update(status="duplicate", existing=out["existing"], changes=[])
                 else:
                     kinds = {c["action"] for c in out["changes"] if c["entity"] == "transaction"}
                     entry["status"] = "replaced_provisional" if "replaced" in kinds else "booked"
                     entry["changes"] = out["changes"]
+                    if (
+                        item.external_ref
+                        and not item.provisional
+                        and entry["status"] == "booked"
+                        and not any(w.code == "provisional_ambiguous" for w in item_call.warnings)
+                    ):
+                        done = self.store.transaction_by_ref(portfolio_id, item.external_ref)
+                        if done is not None:
+                            finals[index] = done
                 results.append(entry)
             results.sort(key=lambda r: r["index"])
             counts: dict[str, int] = {}
@@ -1250,6 +1240,40 @@ class PortfolioService:
             }
 
         return await self._guarded(run)
+
+    async def _final_of(
+        self,
+        index: int,
+        items: Sequence[TransactionInput | str],
+        finals: dict[int, dict[str, Any]],
+    ) -> int | None:
+        """The index in ``finals`` of the booking that replaces the
+        provisional item ``index`` by the rules of :meth:`_replacement`: it is
+        listed later, and the item is the only one it can replace."""
+        window = timedelta(days=self.settings.provisional_match_days)
+
+        async def fits(item: TransactionInput | str, final: dict[str, Any]) -> bool:
+            if (
+                isinstance(item, str)
+                or not item.provisional
+                or item.type != final["type"]
+                or final["quantity"] is None
+                or not fifo._eq(float(final["quantity"]), item.quantity)
+                or abs(date.fromisoformat(final["date"]) - item.date) > window
+            ):
+                return False
+            try:
+                inst = await self.find(Call(), item.instrument)
+            except PortfolioError:
+                return False
+            return int(inst["id"]) == int(final["instrument_id"])
+
+        for at, final in finals.items():
+            if at > index and await fits(items[index], final):
+                others = [i for i in range(at) if i != index and await fits(items[i], final)]
+                if not others:
+                    return at
+        return None
 
     async def book(self, call: Call, inp: TransactionInput) -> dict[str, Any]:
         """Book one transaction (plan 6.2). The CSV import uses this too."""
@@ -1703,7 +1727,7 @@ class PortfolioService:
             ca["type"] == "split"
             and int(ca["instrument_id"]) == int(row["instrument_id"])
             and ca["ratio_to"] != ca["ratio_from"]
-            and day <= ca["date"] <= self.today().isoformat()
+            and day <= ca["date"]
             and (ca["date"] != day or row["supplied_at"] <= ca["created_at"])
             for ca in self.store.corporate_actions()
         )
