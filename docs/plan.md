@@ -380,10 +380,9 @@ reading where there was a choice:
   `delete_transactions` is set; deleting the linked CoinTracking portfolio
   unlinks it). `portfolio_add_transactions` answers per item with booked,
   replaced_provisional, duplicate (with the existing transaction) or failed
-  (with the reason), at most 500 items per call. Items are booked by date, on
-  one day buys and deliveries in first; the results keep the given order.
-  A provisional item whose final booking follows it in the list but has the
-  earlier date is superseded: only the final one is booked.
+  (with the reason), at most 500 items per call. Items are booked in the
+  given order; one that lacks units is tried again after the others, the
+  earliest first. The results keep the given order.
 - **Instruments:** an ISIN or a coin identifies an instrument; without an
   ISIN, symbol and exchange do. Quotes go by ISIN, so every service picks its
   own listing; an instrument named only by WKN takes the listing of the

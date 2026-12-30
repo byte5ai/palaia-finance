@@ -848,7 +848,7 @@ async def test_a_final_booking_replaces_the_later_dated_provisional_one(tmp_path
     out = await service.add_transactions(
         pid, [item(7, provisional=True), item(6, external_ref="R1")]
     )
-    assert [r["status"] for r in out["data"]["results"]] == ["superseded", "booked"]
+    assert [r["status"] for r in out["data"]["results"]] == ["booked", "replaced_provisional"]
     assert held(service, pid) == {1: 10}
 
 
@@ -887,59 +887,66 @@ async def test_only_the_same_security_is_brought_forward_in_a_batch(tmp_path):
         "booked",
         "booked",
         "booked",
-        "superseded",
         "booked",
+        "replaced_provisional",
     ]
     assert held(service, pid) == {coin: 11}
 
 
 @pytest.mark.anyio
-async def test_a_batch_supersedes_only_the_one_booking_replaced(tmp_path):
+@pytest.mark.parametrize(
+    ("items", "statuses", "quantity"),
+    [
+        # (type, day, quantity, more): two pairs of provisional and final
+        (
+            [("buy", 2, 10, "P"), ("buy", 1, 10, "R1"), ("buy", 4, 10, "P"), ("buy", 3, 10, "R2")],
+            ["booked", "replaced_provisional"] * 2,
+            20,
+        ),
+        # two provisional ones match: which is meant is unknown
+        ([("buy", 5, 10, "P"), ("buy", 7, 10, "P"), ("buy", 6, 10, "R1")], ["booked"] * 3, 30),
+        # a repeated reference books nothing and replaces nothing
+        (
+            [
+                ("buy", 4, 10, None),
+                ("sell", 5, 10, "R1"),
+                ("buy", 6, 10, None),
+                ("sell", 7, 10, "P"),
+                ("sell", 5, 10, "R1"),
+            ],
+            ["booked"] * 4 + ["duplicate"],
+            0,
+        ),
+        # more sold than held stays refused, the earliest sale goes first
+        (
+            [("sell", 9, 5, None), ("sell", 8, 5, None), ("buy", 7, 6, None)],
+            ["failed", "booked", "booked"],
+            1,
+        ),
+    ],
+)
+async def test_a_batch_keeps_the_given_order(tmp_path, items, statuses, quantity):
     service, _ = make(tmp_path)
-    foreign = isin("US000000011")
-
-    def item(kind: str, day: int, inst: dict[str, Any], **kw: Any) -> TransactionInput:
-        return TransactionInput(
-            portfolio_id=1,
-            instrument=InstrumentInput(**inst),
-            type=kind,
-            date=date(2026, 1, day),
-            quantity=10,
-            price=10.0,
-            currency="EUR",
-            **kw,
-        )
-
-    async def run(*items: TransactionInput) -> list[str]:
-        out = await service.add_transactions(1, list(items))
-        return [r["status"] for r in out["data"]["results"]]
-
     pid = await new_portfolio(service)
-    # The final booking names the security by its WKN alone.
-    service.router.active[0].search = [listing("ABC", name="Alpha")]
-    first = item("buy", 7, {"isin": foreign, "wkn": "EXMPA0"}, provisional=True)
-    assert await run(first, item("buy", 6, {"wkn": "EXMPA0"}, external_ref="R1")) == [
-        "superseded",
-        "booked",
-    ]
-    assert held(service, pid) == {1: 10} and service.store.instrument(1)["isin"] == foreign
-
-    # A repeated reference books nothing, so it replaces nothing either.
-    coin = {"coin": "XMP"}
-    assert await run(item("buy", 4, coin), item("sell", 5, coin, external_ref="R2")) == [
-        "booked",
-        "booked",
-    ]
-    assert await run(
-        item("buy", 6, coin),
-        item("sell", 7, {"instrument_id": 2}, provisional=True),
-        item("sell", 5, coin, external_ref="R2"),
-    ) == ["booked", "booked", "duplicate"]
-    assert held(service, pid) == {1: 10}
-
-    # Two provisional ones match: which is meant is unknown.
-    twice = [item("buy", d, coin, provisional=True) for d in (21, 22)]
-    assert await run(*twice, item("buy", 20, coin, external_ref="R3")) == ["booked"] * 3
+    out = await service.add_transactions(
+        pid,
+        [
+            TransactionInput(
+                portfolio_id=pid,
+                instrument=InstrumentInput(coin="XMP"),
+                type=kind,
+                date=date(2026, 1, day),
+                quantity=qty,
+                price=10.0,
+                currency="EUR",
+                provisional=more == "P",
+                external_ref=None if more == "P" else more,
+            )
+            for kind, day, qty, more in items
+        ],
+    )
+    assert [r["status"] for r in out["data"]["results"]] == statuses
+    assert sum(held(service, pid).values()) == quantity
 
 
 @pytest.mark.anyio

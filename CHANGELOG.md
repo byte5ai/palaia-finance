@@ -28,8 +28,8 @@ stays; an update asks once more about price jumps confirmed earlier.
   `portfolio_list` gives sums, and the single purchases only with
   `include_lots`. (#93)
 - Confirming a price jump no longer covers later jumps. (#94)
-- `portfolio_add_transactions` books by date, so a statement with the newest
-  booking first works. (#95)
+- `portfolio_add_transactions` tries a sale that lacks units again after the
+  other bookings, so a statement with the newest booking first works. (#95)
 
 ### Added
 

@@ -1160,73 +1160,61 @@ class PortfolioService:
     async def add_transactions(
         self, portfolio_id: int, items: list[TransactionInput | str]
     ) -> dict[str, Any]:
-        """Book many transactions by date, on one day those that add units
-        first, whatever order a statement lists them in (plan 6.2). Each item
-        stands alone, so one that fails leaves the others booked. A
-        provisional one whose final booking, listed after it, has the earlier
-        date and is booked already, is not booked any more. ``items``
-        holds a validated input or the reason an item is invalid; the results
-        keep the order of the items."""
-
-        def when(entry: tuple[int, TransactionInput | str]) -> tuple[date, bool, int]:
-            index, item = entry
-            if isinstance(item, str):
-                return date.min, False, index
-            return item.date, item.type not in fifo.OPENING, index
+        """Book many transactions in the order given (plan 6.2). One that
+        lacks units is tried again after the others, the earliest first, so a
+        statement may list the newest booking first. Each item stands alone,
+        so one that fails leaves the others booked. ``items`` holds a
+        validated input or the reason an item is invalid; the results keep
+        the order of the items."""
 
         async def run(call: Call) -> Any:
             self._writable(portfolio_id)
             results: list[dict[str, Any]] = []
-            #: Final bookings new in this batch that replaced nothing yet.
-            finals: dict[int, dict[str, Any]] = {}
-            for index, item in sorted(enumerate(items), key=when):
-                entry: dict[str, Any] = {"index": index}
-                if isinstance(item, str):
-                    entry.update(status="failed", error=item)
-                    results.append(entry)
-                    continue
-                item_call = Call()
-                try:
-                    final = await self._final_of(index, items, finals)
-                    if final is None:
+            todo = list(enumerate(items))
+            while todo:
+                short: list[tuple[int, TransactionInput, str]] = []
+                for index, item in todo:
+                    entry: dict[str, Any] = {"index": index}
+                    if isinstance(item, str):
+                        entry.update(status="failed", error=item)
+                        results.append(entry)
+                        continue
+                    item_call = Call()
+                    try:
                         out = await self.book(item_call, item)
+                    except fifo.FifoError as exc:
+                        short.append((index, item, str(exc)))
+                        continue
+                    except (PortfolioError, StoreError, ValueError) as exc:
+                        entry.update(status="failed", error=str(exc))
+                        results.append(entry)
+                        continue
+                    for w in item_call.warnings:
+                        call.warn(w.code, f"Item {index}: {w.message}", w.provider)
+                    for notice in item_call.notices:
+                        if notice not in call.notices:
+                            call.notices.append(notice)
+                    for name in item_call.services:
+                        if name not in call.services:
+                            call.services.append(name)
+                    if "existing" in out:
+                        entry.update(status="duplicate", existing=out["existing"], changes=[])
                     else:
-                        # What it says about the security is still kept.
-                        resolved = await self.resolve(item_call, item.instrument)
-                        with self.store.transaction():
-                            _, added = self.materialize(resolved)
-                        out = {"changes": [added] if added else []}
-                except (PortfolioError, StoreError, fifo.FifoError, ValueError) as exc:
-                    entry.update(status="failed", error=str(exc))
+                        kinds = {
+                            c["action"] for c in out["changes"] if c["entity"] == "transaction"
+                        }
+                        entry["status"] = (
+                            "replaced_provisional" if "replaced" in kinds else "booked"
+                        )
+                        entry["changes"] = out["changes"]
                     results.append(entry)
-                    continue
-                for w in item_call.warnings:
-                    call.warn(w.code, f"Item {index}: {w.message}", w.provider)
-                for notice in item_call.notices:
-                    if notice not in call.notices:
-                        call.notices.append(notice)
-                for name in item_call.services:
-                    if name not in call.services:
-                        call.services.append(name)
-                if final is not None:
-                    done = finals.pop(final)
-                    entry.update(status="superseded", by=done["id"], changes=out["changes"])
-                elif "existing" in out:
-                    entry.update(status="duplicate", existing=out["existing"], changes=[])
-                else:
-                    kinds = {c["action"] for c in out["changes"] if c["entity"] == "transaction"}
-                    entry["status"] = "replaced_provisional" if "replaced" in kinds else "booked"
-                    entry["changes"] = out["changes"]
-                    if (
-                        item.external_ref
-                        and not item.provisional
-                        and entry["status"] == "booked"
-                        and not any(w.code == "provisional_ambiguous" for w in item_call.warnings)
-                    ):
-                        done = self.store.transaction_by_ref(portfolio_id, item.external_ref)
-                        if done is not None:
-                            finals[index] = done
-                results.append(entry)
+                if len(short) == len(todo):
+                    # Nothing was booked since they were tried: they stay short.
+                    results.extend(
+                        {"index": i, "status": "failed", "error": error} for i, _, error in short
+                    )
+                    break
+                todo = sorted(((i, item) for i, item, _ in short), key=lambda x: (x[1].date, x[0]))
             results.sort(key=lambda r: r["index"])
             counts: dict[str, int] = {}
             for r in results:
@@ -1240,40 +1228,6 @@ class PortfolioService:
             }
 
         return await self._guarded(run)
-
-    async def _final_of(
-        self,
-        index: int,
-        items: Sequence[TransactionInput | str],
-        finals: dict[int, dict[str, Any]],
-    ) -> int | None:
-        """The index in ``finals`` of the booking that replaces the
-        provisional item ``index`` by the rules of :meth:`_replacement`: it is
-        listed later, and the item is the only one it can replace."""
-        window = timedelta(days=self.settings.provisional_match_days)
-
-        async def fits(item: TransactionInput | str, final: dict[str, Any]) -> bool:
-            if (
-                isinstance(item, str)
-                or not item.provisional
-                or item.type != final["type"]
-                or final["quantity"] is None
-                or not fifo._eq(float(final["quantity"]), item.quantity)
-                or abs(date.fromisoformat(final["date"]) - item.date) > window
-            ):
-                return False
-            try:
-                inst = await self.find(Call(), item.instrument)
-            except PortfolioError:
-                return False
-            return int(inst["id"]) == int(final["instrument_id"])
-
-        for at, final in finals.items():
-            if at > index and await fits(items[index], final):
-                others = [i for i in range(at) if i != index and await fits(items[i], final)]
-                if not others:
-                    return at
-        return None
 
     async def book(self, call: Call, inp: TransactionInput) -> dict[str, Any]:
         """Book one transaction (plan 6.2). The CSV import uses this too."""
