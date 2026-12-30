@@ -45,6 +45,8 @@ WRITE_TOOLS = (
     "portfolio_corporate_action",
     "portfolio_confirm_price",
     "portfolio_link_cointracking",
+    "portfolio_edit_instrument",
+    "portfolio_merge_instruments",
     "price_supply",
 )
 
@@ -65,6 +67,7 @@ def instrument_input(
     exchange: str | None = None,
     coin: str | None = None,
     type: InstrumentType | None = None,
+    separate: bool = False,
 ) -> InstrumentInput | None:
     """None when nothing names an instrument."""
     if not any((instrument_id, isin, wkn, symbol, coin)):
@@ -79,6 +82,7 @@ def instrument_input(
         exchange=_up(exchange),
         coin=_up(coin),
         type=type,
+        separate=separate,
     )
 
 
@@ -112,6 +116,7 @@ def batch_item(portfolio_id: int, item: Any) -> TransactionInput | str:
         - set(_BOOKING_KEYS)
         - {
             "instrument_type",
+            "separate_instrument",
             "portfolio_id",
         }
     )
@@ -122,7 +127,9 @@ def batch_item(portfolio_id: int, item: Any) -> TransactionInput | str:
     try:
         inst = _required(
             instrument_input(
-                **{k: item.get(k) for k in _INSTRUMENT_KEYS}, type=item.get("instrument_type")
+                **{k: item.get(k) for k in _INSTRUMENT_KEYS},
+                type=item.get("instrument_type"),
+                separate=item.get("separate_instrument") or False,
             )
         )
         fields = {k: item[k] for k in _BOOKING_KEYS if item.get(k) is not None}
@@ -193,14 +200,20 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
 
     @server.tool(annotations=READ)
     async def portfolio_list(
-        portfolio_id: int | None = None, total_currency: str | None = None
+        portfolio_id: int | None = None,
+        total_currency: str | None = None,
+        include_lots: bool = False,
     ) -> dict[str, Any]:
-        """Portfolios with their open positions (quantity, open FIFO lots,
-        cost, current price with source and time, value in the base
+        """Portfolios with their open positions (quantity, number of open
+        FIFO lots, cost, current price with source and time, value in the base
         currency, gain, share, flags) and totals. Totals that leave out or
         cannot fully count a position say so in totals.incomplete, naming it.
-        Without portfolio_id: all portfolios and an overall total."""
-        return await guard(lambda: service.portfolio_list(portfolio_id, _up(total_currency)))
+        Without portfolio_id: all portfolios and an overall total. Only with
+        include_lots does each position list its open lots, one per purchase:
+        long for savings plans, so ask for it with a portfolio_id."""
+        return await guard(
+            lambda: service.portfolio_list(portfolio_id, _up(total_currency), include_lots)
+        )
 
     @server.tool(annotations=READ)
     async def portfolio_closed(
@@ -300,10 +313,15 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         exchange: str | None = None,
         coin: str | None = None,
         instrument_type: InstrumentType | None = None,
+        separate_instrument: bool = False,
     ) -> dict[str, Any]:
         """Book a buy, sell, delivery in or out, or dividend. Name the
         instrument by ISIN, WKN, symbol and exchange (MIC), coin, or a stored
-        instrument_id; a new one is resolved once and stored. price is per
+        instrument_id; a new one is resolved once and stored, and details a
+        stored one lacks are added. When the security resembles a stored one,
+        nothing is booked and the error names it: ask the owner, then repeat
+        with its instrument_id, or with separate_instrument true when it is
+        another security. price is per
         unit in currency (GBX for pence); fees and taxes are totals in the
         major currency (pounds, also when the price is in GBX). A delivery
         in without price has an unknown cost. external_ref (e.g. a confirmation ID) is unique per
@@ -318,7 +336,14 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
                     portfolio_id=portfolio_id,
                     instrument=_required(
                         instrument_input(
-                            instrument_id, isin, wkn, symbol, exchange, coin, instrument_type
+                            instrument_id,
+                            isin,
+                            wkn,
+                            symbol,
+                            exchange,
+                            coin,
+                            instrument_type,
+                            separate_instrument,
                         )
                     ),
                     type=type,
@@ -341,13 +366,16 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         portfolio_id: int, transactions: list[dict[str, Any]]
     ) -> dict[str, Any]:
         """Book many transactions in one call (for example everything read
-        from a bank's export), in the given order, each with the same checks
+        from a bank's export), each with the same checks
         and replacement rules as portfolio_add_transaction. Each item has
         that tool's fields: type, date, quantity, price, currency, fees,
         taxes, note, external_ref, provisional, replaces, and the instrument
-        as instrument_id, isin, wkn, symbol, exchange, coin or
-        instrument_type; portfolio_id is taken from here. data.results has
-        one entry per item, in order: status booked, replaced_provisional,
+        as instrument_id, isin, wkn, symbol, exchange, coin,
+        instrument_type or separate_instrument; portfolio_id is taken from
+        here. Items are booked in the order given, and one that lacks units
+        is tried again after the others, so a list with the newest booking
+        first is fine. data.results
+        has one entry per item, in the order given: status booked, replaced_provisional,
         duplicate (refused, with the existing transaction) or failed (with
         the error); a failed item does not stop the others. Run it again with
         the same external references and nothing is booked twice."""
@@ -453,6 +481,59 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         return await guard(run)
 
     @server.tool(annotations=WRITE)
+    async def portfolio_edit_instrument(
+        instrument_id: int,
+        isin: str | None = None,
+        wkn: str | None = None,
+        symbol: str | None = None,
+        exchange: str | None = None,
+        name: str | None = None,
+        type: InstrumentType | None = None,
+        currency: str | None = None,
+        clear: list[Literal["isin", "wkn", "symbol", "exchange", "name"]] | None = None,
+    ) -> dict[str, Any]:
+        """Correct a stored security, for all portfolios and watchlists: only
+        the fields given change, clear empties the ones named. Missing
+        details are then looked up at the active services. Its transactions
+        stay. A new ISIN or WKN drops the other identifiers and the name
+        unless they are given again, so name the symbol and exchange along
+        with it when they belong to it. For a new ISIN after a corporate action use
+        portfolio_corporate_action instead."""
+        return await guard(
+            lambda: service.edit_instrument(
+                instrument_id,
+                {
+                    # The same checks of form as for a booking.
+                    **InstrumentInput(
+                        instrument_id=instrument_id,
+                        isin=_up(isin),
+                        wkn=_up(wkn),
+                        symbol=symbol.strip() if symbol and symbol.strip() else None,
+                        exchange=_up(exchange),
+                        type=type,
+                    ).model_dump(include={"isin", "wkn", "symbol", "exchange", "type"}),
+                    "name": name.strip() if name and name.strip() else None,
+                    "currency": _up(currency),
+                },
+                clear or (),
+            )
+        )
+
+    @server.tool(annotations=DELETE)
+    async def portfolio_merge_instruments(
+        from_instrument_id: int, into_instrument_id: int
+    ) -> dict[str, Any]:
+        """Join two stored entries of the same security, for example one
+        booked by ISIN and one by WKN: the transactions, watchlist entries and
+        supplied price of from_instrument_id move to into_instrument_id, and
+        from_instrument_id is deleted. This cannot be undone: ask the owner
+        first. A split recorded for both counts once. Refused when the ISINs
+        or WKNs differ, or when the quantity held would change."""
+        return await guard(
+            lambda: service.merge_instruments(from_instrument_id, into_instrument_id)
+        )
+
+    @server.tool(annotations=WRITE)
     async def portfolio_confirm_price(
         reason: str,
         instrument_id: int | None = None,
@@ -465,7 +546,8 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
     ) -> dict[str, Any]:
         """Confirm a price jump flagged by the plausibility check as real,
         with the reason. The position counts in totals again; the
-        confirmation holds only for the current reference value, so a later
+        confirmation holds only for the current reference value and only for
+        prices within the jump threshold around the confirmed one, so a later
         jump is checked again."""
         return await guard(
             lambda: service.confirm_price(
@@ -487,18 +569,28 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         symbol: str | None = None,
         exchange: str | None = None,
         coin: str | None = None,
+        separate_instrument: bool = False,
     ) -> dict[str, Any]:
         """Supply a price for an instrument no active service prices, e.g.
         from the bank's depot holdings: price, currency (GBX for pence),
         source (free text) and the time of the price. It counts only while
         no active service has a price, and is flagged stale after the
-        configured number of trading days. Never fetch it by scraping a web
-        page."""
+        configured number of trading days. A price from before a split is
+        not used: supply a new one. separate_instrument as in portfolio_add_transaction. Never
+        fetch it by scraping a web page."""
         return await guard(
             lambda: service.supply_price(
                 SuppliedPriceInput(
                     instrument=_required(
-                        instrument_input(instrument_id, isin, wkn, symbol, exchange, coin)
+                        instrument_input(
+                            instrument_id,
+                            isin,
+                            wkn,
+                            symbol,
+                            exchange,
+                            coin,
+                            separate=separate_instrument,
+                        )
                     ),
                     price=price,
                     currency=currency,

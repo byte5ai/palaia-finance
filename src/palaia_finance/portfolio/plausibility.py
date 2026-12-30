@@ -14,13 +14,16 @@ instrument, in this order:
 A recorded corporate action (split, change of instrument) resets the
 reference: stored prices and transactions dated before it no longer count.
 A jump beyond the instrument type's threshold is flagged and kept out of
-totals, unless it was confirmed for exactly this reference value; the
-confirmation expires with the next reference value.
+totals, unless it was confirmed for exactly this reference value. The
+confirmation covers prices within the threshold around the confirmed one, so a
+price that moves clearly beyond it is flagged again; it expires with the next
+reference value.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -56,6 +59,8 @@ class Check:
     reference: Reference | None = None
     change_pct: float | None = None
     threshold_pct: float | None = None
+    #: The change against the price confirmed before, when there is one.
+    confirmed_change_pct: float | None = None
 
     @property
     def counts(self) -> bool:
@@ -74,6 +79,8 @@ class Check:
             out["change_pct"] = round(self.change_pct, 2)
         if self.threshold_pct is not None:
             out["threshold_pct"] = self.threshold_pct
+        if self.confirmed_change_pct is not None:
+            out["change_since_confirmed_pct"] = round(self.confirmed_change_pct)
         return out
 
 
@@ -161,17 +168,42 @@ def check(
     price: float,
     reference: Reference | None,
     threshold_pct: float,
-    confirmed_keys: set[str],
+    confirmed: dict[str, float],
 ) -> Check:
-    """``price`` in the major currency of the reference."""
+    """``price`` in the major currency of the reference; ``confirmed`` maps a
+    confirmed reference to the confirmed price over the reference value."""
     if reference is None or reference.value <= 0:
         return Check("not_checked")
     change = (price / reference.value - 1.0) * 100.0
-    if abs(change) <= threshold_pct:
-        return Check("ok", reference, change, threshold_pct)
-    if reference.key in confirmed_keys:
-        return Check("confirmed", reference, change, threshold_pct)
-    return Check("flagged", reference, change, threshold_pct)
+    near = abs(change) <= threshold_pct
+    low = confirmed.get(reference.key)
+    if low is not None and low > 0:
+        # The confirmed price is the last one known to be right, so it is what
+        # counts from now on, also for a fall back to the reference value.
+        ratio = price / reference.value
+        since = (ratio / low if ratio >= low else ratio / _next_factor(low)) * 100.0 - 100.0
+        if abs(since) > threshold_pct:
+            return Check("flagged", reference, change, threshold_pct, since)
+        return Check("ok" if near else "confirmed", reference, change, threshold_pct, since)
+    return Check("ok" if near else "flagged", reference, change, threshold_pct)
+
+
+def _step(factor: float) -> float:
+    return 10.0 ** (math.floor(math.log10(factor)) - 3)
+
+
+def coarse_factor(factor: float) -> float:
+    """Price over reference value, cut to four significant digits: the
+    next jump is noticed to a tenth of a percent, and the price is not kept."""
+    step = _step(factor)
+    return float(f"{math.floor(factor / step + 1e-9) * step:.4g}")
+
+
+def _next_factor(low: float) -> float:
+    """The upper end of what :func:`coarse_factor` cut to ``low``. Comparing a
+    fall with it and a rise with ``low`` never lets a jump beyond the
+    threshold pass; a fall within a tenth of a point of it is flagged too."""
+    return low + _step(low)
 
 
 def trading_days_between(start: date, end: date) -> int:

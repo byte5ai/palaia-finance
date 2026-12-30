@@ -58,6 +58,7 @@ async def test_lists_market_data_portfolio_and_watchlist_tools_with_their_annota
     assert destructive == {
         "portfolio_delete",
         "portfolio_delete_transaction",
+        "portfolio_merge_instruments",
         "watchlist_delete",
         "watchlist_remove",
     }

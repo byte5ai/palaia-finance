@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import __version__
-from .app import FinanceApp, build, make_client
+from .app import DEFAULT_BARS, FinanceApp, build, make_client
 from .bank.tools import register_bank_tools
 from .envelope import guard
 from .models import (
@@ -137,12 +137,16 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
         start: date | None = None,
         end: date | None = None,
         interval: Interval = "1d",
+        limit: int = DEFAULT_BARS,
     ) -> dict[str, Any]:
         """Price history (open, high, low, close, adjusted close, volume) of
         a security, fetched from the service on demand. The result's basis
         says what open, high, low and close are: as_traded (the prices of the
         day, before later splits) or split_adjusted (rescaled for later
-        splits, without jumps at a split)."""
+        splits, without jumps at a split). Without start: one year of daily
+        bars, five years of weekly, 20 of monthly ones, days for intraday. An
+        answer has at most limit bars, the latest ones; a warning says when
+        bars were left out."""
         return await guard(
             lambda: app.history(
                 HistoryRequest(
@@ -150,7 +154,8 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
                     start=start,
                     end=end,
                     interval=interval,
-                )
+                ),
+                limit,
             )
         )
 
@@ -170,7 +175,9 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
         """Technical indicator computed from the fetched history: sma, ema
         (period), rsi (period), macd (fast, slow, signal), bollinger (period,
         stddev), atr (period). For a security give isin or symbol; for a
-        crypto asset give coin."""
+        crypto asset give coin. basis says which prices it is computed from:
+        split_adjusted, adjusted (for splits and distributions) or as_traded,
+        where a split in the period distorts the values (with a warning)."""
         instrument = _ref(isin, symbol, exchange) if (isin or symbol) else None
         return await guard(
             lambda: app.indicators(
@@ -223,8 +230,10 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
         start: date | None = None,
         end: date | None = None,
         interval: Interval = "1d",
+        limit: int = DEFAULT_BARS,
     ) -> dict[str, Any]:
-        """Price history of a crypto asset in a currency."""
+        """Price history of a crypto asset in a currency: at most limit bars,
+        the latest ones; a warning says when bars were left out."""
         return await guard(
             lambda: app.crypto_history(
                 CryptoHistoryRequest(
@@ -233,7 +242,8 @@ def _market_data_tools(server: MCPServer, app: FinanceApp) -> None:
                     start=start,
                     end=end,
                     interval=interval,
-                )
+                ),
+                limit,
             )
         )
 

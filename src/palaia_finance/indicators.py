@@ -255,6 +255,36 @@ def compute(
     ]
 
 
+def adjust(bars: list[dict[str, Any]], need: int) -> list[dict[str, Any]] | None:
+    """The bars on their adjusted closes, open, high and low scaled alike,
+    from the last gap in the adjusted closes on; None when fewer than
+    ``need`` are left."""
+    out: list[dict[str, Any]] = []
+    for bar in sorted(bars, key=lambda b: _time(b["time"])):
+        adjusted, close = bar.get("adjusted_close"), float(bar["close"])
+        if adjusted is None or float(adjusted) <= 0 or close <= 0:
+            out = []
+            continue
+        factor = float(adjusted) / close
+        scaled = {
+            k: float(bar[k]) * factor if bar.get(k) is not None else None
+            for k in ("open", "high", "low")
+        }
+        out.append({**bar, **scaled, "close": float(adjusted)})
+    return out if len(out) >= need else None
+
+
+def split_like_jump(bars: list[dict[str, Any]]) -> str | None:
+    """The first day whose close is at most 5/9 or at least 9/5 of the one
+    before, as a split of 2:1 or more leaves it; None without one."""
+    ordered = sorted(bars, key=lambda b: _time(b["time"]))
+    for before, bar in zip(ordered, ordered[1:], strict=False):
+        a, b = float(before["close"]), float(bar["close"])
+        if a > 0 and b > 0 and max(a / b, b / a) >= 1.8:
+            return _time(bar["time"]).date().isoformat()
+    return None
+
+
 def _time(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value

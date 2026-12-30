@@ -33,6 +33,9 @@ class InstrumentInput(_Model):
     #: Only used when the instrument is stored for the first time and no
     #: service resolves its type.
     type: InstrumentType | None = None
+    #: The caller has checked that this is not the stored security it
+    #: resembles; store it as one of its own.
+    separate: bool = False
 
     @model_validator(mode="after")
     def _named(self) -> InstrumentInput:

@@ -438,7 +438,8 @@ async def test_a_second_batch_run_books_nothing_twice_and_failures_stand_alone(t
     out = await service.add_transactions(pid, _items())
     statuses = [r["status"] for r in out["data"]["results"]]
     assert statuses == ["booked", "failed", "failed", "booked"]
-    assert "only 10 are held" in out["data"]["results"][1]["error"]
+    # As it stands after the whole batch, which sold four.
+    assert "only 6 are held" in out["data"]["results"][1]["error"]
     assert out["data"]["results"][2]["error"] == "quantity: bad"
     assert tx_count(service) == 2
     again = await service.add_transactions(pid, _items())

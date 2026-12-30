@@ -4,6 +4,39 @@ All notable changes to this add-on. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.1] - 2026-12-30
+
+Fixes for wrong values and double bookings in the portfolio. Existing data
+stays; an update asks once more about price jumps confirmed earlier.
+
+### Fixed
+
+- The bank sync lists a booking that was entered by hand as a possible
+  duplicate, with the existing transaction, instead of proposing it again. (#88)
+- A supplied price from before a stock split no longer values the new
+  quantity: the position has no price until a new one is supplied. (#89)
+- A security named once by ISIN and once by its WKN is one position. When a
+  new one resembles a stored one in another way, for example by its symbol,
+  nothing is booked and the AI is told to ask. (#90)
+- Later bookings add details a stored security lacks, and a security that no
+  service could resolve is looked up again. A reached lookup limit is named as
+  such. (#91)
+- Moving averages, RSI and the other indicators are computed from prices
+  adjusted for splits; where a service has none, a warning says so. (#92)
+- `history` without a start date covers one year of daily bars; `history` and
+  `crypto_history` return at most 500 bars unless `limit` says more.
+  `portfolio_list` gives sums, and the single purchases only with
+  `include_lots`. (#93)
+- Confirming a price jump no longer covers later jumps. (#94)
+- `portfolio_add_transactions` tries a sale that lacks units again after the
+  other bookings, so a statement with the newest booking first works. (#95)
+
+### Added
+
+- `portfolio_edit_instrument` corrects a stored security, and
+  `portfolio_merge_instruments` joins two entries of the same one;
+  `portfolio_list` names entries that are probably the same. (#90, #91)
+
 ## [0.2.0] - 2026-12-24
 
 Read-only access to German bank accounts and depots over FinTS, as a beta: it

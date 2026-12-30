@@ -110,6 +110,15 @@ requires a new official image/version, never publishing the number.
    for classification. Nothing is booked implicitly. An absent instrument
    is never treated as zero: an empty/partial bank response must not erase a
    position. Check snapshot age before accepting anything.
+   A bank booking that the portfolio has already without a bank reference
+   (same security, type and quantity, dates at most `provisional_match_days`
+   apart) is listed under `possible_duplicates` with the existing transaction,
+   not as a proposal. If it is the same, the offered
+   `portfolio_edit_transaction` call gives the transaction the bank's
+   reference and date, and it is recognized from then on. Each transaction
+   stands for one bank booking at most. Positions stored without an ISIN are
+   matched by the WKN where possible and otherwise listed in
+   `positions_without_isin`.
 
 Stable external references are hashes scoped to the bank code, account and
 **bank reference**, not dates or descriptions, so a new endpoint or login does

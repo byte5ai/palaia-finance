@@ -72,20 +72,29 @@ def register_watchlist_tools(server: MCPServer, service: WatchlistService) -> No
         exchange: str | None = None,
         coin: str | None = None,
         instrument_type: InstrumentType | None = None,
+        separate_instrument: bool = False,
     ) -> dict[str, Any]:
         """Add an instrument to a watchlist, with an optional note, target
         and stop price (both in currency; GBX for pence). Name the
         instrument by ISIN, WKN, symbol and exchange (MIC), coin, or a
         stored instrument_id; a new one is resolved once and stored with
         the symbol each active service uses for it. An instrument already
-        on the watchlist is not added again: the result returns its entry."""
+        on the watchlist is not added again: the result returns its entry.
+        separate_instrument as in portfolio_add_transaction."""
         return await guard(
             lambda: service.add(
                 EntryInput(
                     watchlist_id=watchlist_id,
                     instrument=_required(
                         instrument_input(
-                            instrument_id, isin, wkn, symbol, exchange, coin, instrument_type
+                            instrument_id,
+                            isin,
+                            wkn,
+                            symbol,
+                            exchange,
+                            coin,
+                            instrument_type,
+                            separate_instrument,
                         )
                     ),
                     note=note,
