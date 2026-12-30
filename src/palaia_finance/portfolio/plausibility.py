@@ -14,8 +14,10 @@ instrument, in this order:
 A recorded corporate action (split, change of instrument) resets the
 reference: stored prices and transactions dated before it no longer count.
 A jump beyond the instrument type's threshold is flagged and kept out of
-totals, unless it was confirmed for exactly this reference value; the
-confirmation expires with the next reference value.
+totals, unless it was confirmed for exactly this reference value. The
+confirmation covers prices within the threshold around the confirmed one, so a
+price that moves clearly beyond it is flagged again; it expires with the next
+reference value.
 """
 
 from __future__ import annotations
@@ -56,6 +58,8 @@ class Check:
     reference: Reference | None = None
     change_pct: float | None = None
     threshold_pct: float | None = None
+    #: The change against the price confirmed before, when there is one.
+    confirmed_change_pct: float | None = None
 
     @property
     def counts(self) -> bool:
@@ -74,6 +78,8 @@ class Check:
             out["change_pct"] = round(self.change_pct, 2)
         if self.threshold_pct is not None:
             out["threshold_pct"] = self.threshold_pct
+        if self.confirmed_change_pct is not None:
+            out["change_since_confirmed_pct"] = round(self.confirmed_change_pct)
         return out
 
 
@@ -161,16 +167,20 @@ def check(
     price: float,
     reference: Reference | None,
     threshold_pct: float,
-    confirmed_keys: set[str],
+    confirmed: dict[str, float],
 ) -> Check:
-    """``price`` in the major currency of the reference."""
+    """``price`` in the major currency of the reference; ``confirmed`` maps a
+    confirmed reference to the confirmed price over the reference value."""
     if reference is None or reference.value <= 0:
         return Check("not_checked")
     change = (price / reference.value - 1.0) * 100.0
     if abs(change) <= threshold_pct:
         return Check("ok", reference, change, threshold_pct)
-    if reference.key in confirmed_keys:
-        return Check("confirmed", reference, change, threshold_pct)
+    factor = confirmed.get(reference.key)
+    if factor is not None and factor > 0:
+        since = (price / (reference.value * factor) - 1.0) * 100.0
+        status: Status = "confirmed" if abs(since) <= threshold_pct else "flagged"
+        return Check(status, reference, change, threshold_pct, since)
     return Check("flagged", reference, change, threshold_pct)
 
 

@@ -17,8 +17,8 @@ These tools only read.
 | `coverage` | Which services are active, ready or missing a key, what each covers, their limits and notices |
 | `search_instrument` | Stocks, ETFs and other securities by name, ISIN, WKN or ticker |
 | `quote` | The latest price of a security (by ISIN, or symbol and exchange MIC) |
-| `history` | Price bars of a security (1m, 5m, 1h, 1d, 1w, 1mo); `basis` says whether they are as traded or adjusted for later splits |
-| `indicators` | SMA, EMA, RSI, MACD, Bollinger bands or ATR, computed from the fetched history of a security or coin |
+| `history` | Price bars of a security (1m, 5m, 1h, 1d, 1w, 1mo); `basis` says whether they are as traded or adjusted for later splits. Without a start date one year of daily bars; at most 500 bars unless `limit` says more |
+| `indicators` | SMA, EMA, RSI, MACD, Bollinger bands or ATR, computed from the fetched history of a security or coin, on prices adjusted for splits where the service has them |
 | `fx_convert` | An amount in another currency, at the ECB reference rate of a day |
 | `crypto_quote` | The latest price of a coin |
 | `crypto_history` | Price bars of a coin |
@@ -31,14 +31,16 @@ These tools only read.
 | `portfolio_create`, `portfolio_edit`, `portfolio_delete` | Create a portfolio (name, bank or broker, base currency), change it, delete it by ID |
 | `portfolio_link_cointracking` | Link your CoinTracking account as a read-only portfolio from its balances |
 | `portfolio_add_transaction` | Book a buy, sell, delivery in or out, or dividend; provisional bookings, external references |
-| `portfolio_add_transactions` | Book many transactions in one call, with one result per item (booked, replaced provisional, duplicate, failed) |
+| `portfolio_add_transactions` | Book many transactions in one call, in any order, with one result per item (booked, replaced provisional, duplicate, failed) |
 | `portfolio_edit_transaction`, `portfolio_delete_transaction` | Change or delete a transaction by ID |
 | `portfolio_corporate_action` | Record a split, or a change of instrument (new ISIN, renaming, exchange) |
 | `portfolio_transactions` | Transactions by portfolio, instrument, type, dates or provisional state |
-| `portfolio_list` | Open positions with FIFO lots, price, value in the base currency, gain, share, flags, and totals |
+| `portfolio_list` | Open positions with cost, price, value in the base currency, gain, share, flags, and totals; the single FIFO lots on request |
 | `portfolio_closed` | Closed positions per closed lot: holding period, cost, proceeds, fees, result |
 | `portfolio_holdings_history` | What was held when, at which cost; optionally valued on up to 12 past days |
 | `portfolio_confirm_price` | Confirm a flagged price jump as real |
+| `portfolio_edit_instrument` | Correct a stored security: ISIN, WKN, symbol, exchange, name, type |
+| `portfolio_merge_instruments` | Join two entries of the same security |
 | `price_supply` | Supply a price for an instrument no active service prices, for example from the bank |
 
 How the portfolio works:
@@ -48,14 +50,20 @@ How the portfolio works:
   less its fees and the cost of the closed lots. Costs are converted into
   the base currency at the ECB rate of the booking day, values at the latest.
 - An instrument is resolved once through the active services (OpenFIGI and
-  the services' search) and stored, so every AI means the same security.
+  the services' search) and stored, so every AI means the same security,
+  whether it is named by ISIN, WKN or symbol and exchange. When a new one only
+  resembles a stored one, your AI is told to ask you. Details that were missing
+  are added by later bookings, and a security no service could resolve is
+  looked up again.
 - The external reference of a booking (for example a confirmation ID) is
   unique per portfolio: booking it again books nothing and returns the
   existing transaction. A booking with an external reference replaces the
   matching provisional transaction.
 - Every valuation price is checked against a reference value (previous
   close, last valuation price, last transaction price). A jump above the
-  threshold is flagged and kept out of the totals until confirmed. Totals
+  threshold is flagged and kept out of the totals until confirmed; a
+  confirmation does not cover a further jump. A supplied price from before a
+  split is converted. Totals
   that leave out or cannot fully count a position are marked incomplete and
   name it (no price, flagged jump, unknown cost, stale supplied price, coin
   counted twice with the CoinTracking link).
@@ -103,7 +111,7 @@ Prices carry their currency and unit; London prices in pence say so.
 | `bank_depot_transactions` | Depot bookings where offered, without booking into the portfolio |
 | `bank_continue` | Resume the same read after approval in the bank's app |
 | `bank_cancel` | Give up a pending approval, so that a new read can start |
-| `bank_sync_proposals` | Quantity differences and explicit booking proposals with stable external references |
+| `bank_sync_proposals` | Quantity differences, explicit booking proposals with stable external references, and bookings that are probably in the portfolio already |
 | `bank_diagnostics` | Beta report with versions, safe status, counts and FinTS return codes; no bank/person/account identifiers or secrets |
 
 See [bank setup, approval and mapping limits](docs/banking.md) and the

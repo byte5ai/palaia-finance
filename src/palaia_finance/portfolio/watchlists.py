@@ -252,7 +252,7 @@ class WatchlistService:
                         "watchlist_edit.",
                     )
                     return {"changes": [], "existing": self.entry_out(existing)}
-                ident = resolved.row
+                ident = {**resolved.row, **resolved.fill}
                 have = {r["service"] for r in store.symbols(int(ident["id"]))}
             else:
                 ident = resolved.fields or {}

@@ -1400,3 +1400,75 @@ def test_throttled_library_download_uses_the_mirror(monkeypatch, codes, asked, w
         with pytest.raises(urllib.error.HTTPError):
             prepare["download"](prepare["CENTRAL"] + "a.jar")
     assert (seen, slept) == (asked, waits)
+
+
+async def _by_hand(app, day="2026-12-09", quantity=2.0, ref=None, **ident):
+    out = await app.portfolio.add_transaction(
+        TransactionInput(
+            portfolio_id=1,
+            instrument=InstrumentInput(**(ident or {"isin": ISIN})),
+            type="buy",
+            date=day,
+            quantity=quantity,
+            price=125,
+            currency="EUR",
+            external_ref=ref,
+        )
+    )
+    assert out["error"] is None
+    return out["data"]["changes"][-1]["id"]
+
+
+async def _synced(app, monkeypatch, *rows):
+    peer(monkeypatch, [{"status": "ok", "rows": list(rows)}])
+    await app.bank.fetch("depot_transactions", "example", ACCOUNT)
+    return (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+
+
+@pytest.mark.anyio
+async def test_a_purchase_entered_by_hand_is_a_possible_duplicate(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    tx_id = await _by_hand(app)
+    # Two equal purchases at the bank, one entered: one duplicate, one new.
+    rows = [transaction(reference="LATER", date="2026-12-15"), transaction()]
+    data = await _synced(app, monkeypatch, *rows)
+    (new,), (double,) = data["booking_proposals"], data["possible_duplicates"]
+    assert new["bank_reference"] == "LATER"
+    assert double["existing_transaction"]["id"] == tx_id
+    assert double["if_another_booking"]["bank_reference"] == "EXAMPLE-1"
+
+    same = double["if_same_booking"]
+    async with Client(create_server(app)) as client:
+        linked = (await client.call_tool(same["tool"], same["arguments"])).structured_content
+    assert linked["error"] is None
+    data = await _synced(app, monkeypatch, transaction())
+    assert data["booking_proposals"] == data["possible_duplicates"] == []
+    assert data["requires_classification"] == []
+    assert len(app.portfolio.store.all_transactions()) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "entered", [{"day": "2026-11-20"}, {"quantity": 3.0}, {"isin": OTHER}, {"ref": "fints:x"}]
+)
+async def test_another_booking_is_no_duplicate(app, monkeypatch, entered):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    await _by_hand(app, **entered)
+    data = await _synced(app, monkeypatch, transaction())
+    assert len(data["booking_proposals"]) == 1 and data["possible_duplicates"] == []
+
+
+@pytest.mark.anyio
+async def test_a_position_booked_without_isin_is_compared_or_named(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    await _by_hand(app, symbol="EXA", exchange="XETR")
+    data = await _synced(app, monkeypatch, transaction())
+    assert data["booking_proposals"] == [] and len(data["possible_duplicates"]) == 1
+    assert data["positions_without_isin"][0]["instrument"]["id"] == 1
+    # The WKN in the German ISIN connects the two without a service.
+    app.portfolio.store.update_instrument(1, {"wkn": ISIN[5:11]})
+    peer(monkeypatch, [{"status": "ok", "rows": [holding(quantity="2")]}])
+    monkeypatch.setattr(app.portfolio, "supply_price", _no_price)
+    await app.bank.fetch("holdings", "example", ACCOUNT)
+    data = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
+    assert data["differences"] == [] and data["positions_without_isin"] == []

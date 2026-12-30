@@ -299,4 +299,8 @@ class IndicatorSeries(_Model):
     #: for RSI, which has no unit.
     currency: str | None = None
     unit: str | None = None
+    #: The prices it was computed from: ``split_adjusted``; ``adjusted`` for
+    #: splits and distributions; or ``as_traded``, where a split in the period
+    #: distorts the values (a warning says so). None for a coin.
+    basis: Literal["split_adjusted", "adjusted", "as_traded"] | None = None
     points: list[IndicatorPoint]

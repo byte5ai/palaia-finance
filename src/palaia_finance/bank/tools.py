@@ -80,6 +80,9 @@ def register_bank_tools(server: MCPServer, service: BankService) -> None:
         """Compare the last fetched depot snapshots with an editable portfolio.
         Returns quantity differences and proposed calls to portfolio_add_transaction,
         plus ambiguous rows for classification; never books or overwrites silently.
+        possible_duplicates are bookings the portfolio probably has already, entered
+        by hand: show both to the owner, then follow if_same_booking or
+        if_another_booking.
         Check snapshot dates and completeness. Net settlement prices include costs
         that MT536 does not separate; review before accepting a booking."""
         return await service.proposals(bank_id, account_id, portfolio_id)

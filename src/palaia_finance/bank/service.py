@@ -21,7 +21,7 @@ from ..adapters.openfigi import isin_valid
 from ..envelope import Envelope, Metadata, Warning_
 from ..portfolio import fifo
 from ..portfolio.models import InstrumentInput, SuppliedPriceInput, TransactionInput
-from ..portfolio.service import PortfolioService
+from ..portfolio.service import PortfolioService, contradict, instrument_label
 from ..settings import Settings
 from .bridge import APPROVAL_TTL, MAX_PENDING, Bridge, BridgeError, approval_wait
 from .config import (
@@ -38,6 +38,7 @@ from .route import RouteError, proxy_fields
 #: Banks count days in German time, the container in UTC.
 BANK_TIME = ZoneInfo("Europe/Berlin")
 MAX_ROWS = 10_000
+WKN = re.compile(r"[A-Z0-9]{6}\Z")
 
 ERRORS = {
     "registration_rejected": (
@@ -542,7 +543,10 @@ class BankService:
                     continue
                 try:
                     price_input = SuppliedPriceInput(
-                        instrument=InstrumentInput(isin=row["isin"]),
+                        instrument=InstrumentInput(
+                            isin=row["isin"],
+                            wkn=row["wkn"] if WKN.match(row["wkn"] or "") else None,
+                        ),
                         price=row["price"],
                         currency=row["currency"],
                         source=f"bank:{pending.connection.id} ({pending.connection.label})",
@@ -561,6 +565,11 @@ class BankService:
                 supplied = await self.portfolio.supply_price(price_input)
                 data["changes"].extend(
                     supplied.get("data", {}).get("changes", []) if supplied.get("data") else []
+                )
+                warnings.extend(
+                    Warning_(code=w["code"], message=w["message"])
+                    for w in supplied.get("warnings", [])
+                    if w["code"] in {"possible_same_instrument", "matched"}
                 )
                 if supplied.get("error"):
                     warnings.append(
@@ -584,9 +593,10 @@ class BankService:
         return f"fints:{digest}"
 
     def _same_booking(self, booked: dict, row: dict) -> bool:
+        isin = (self.portfolio.store.instrument(booked["instrument_id"]) or {}).get("isin")
         return (
-            (self.portfolio.store.instrument(booked["instrument_id"]) or {}).get("isin")
-            == row["isin"]
+            # Without an ISIN the reference the owner gave it decides.
+            isin in (None, row["isin"])
             and booked["type"] == row["type"]
             and str(booked["date"]) == row["date"]
             and math.isclose(booked["quantity"], row["quantity"], rel_tol=1e-10, abs_tol=1e-10)
@@ -605,6 +615,42 @@ class BankService:
             # One cent, and a price per unit entered with four decimals.
             abs_tol=0.0101 + booked["quantity"] * 0.00005,
         )
+
+    def _duplicates(self, portfolio_id: int, bookings: list[dict]) -> dict[int, dict]:
+        """Per proposal, the transaction that may be the same booking entered
+        by hand: same security, type and quantity on a nearby date. Each
+        transaction stands for one bank row at most, the one closest in time."""
+        store = self.portfolio.store
+        window = self.portfolio.settings.provisional_match_days
+        own = [
+            (t, store.instrument(t["instrument_id"]) or {})
+            for t in store.transactions_of(portfolio_id)
+            # A provisional one is replaced; one with a bank reference is another booking.
+            if not t["provisional"]
+            and t["quantity"] is not None
+            and not str(t["external_ref"] or "").startswith("fints:")
+        ]
+        pairs = []
+        for index, booking in enumerate(bookings):
+            args = booking["arguments"]
+            for t, inst in own:
+                days = abs((date.fromisoformat(t["date"]) - date.fromisoformat(args["date"])).days)
+                if (
+                    t["type"] == args["type"]
+                    and days <= window
+                    and math.isclose(t["quantity"], args["quantity"], rel_tol=1e-10, abs_tol=1e-10)
+                    and inst.get("kind") == "security"
+                    and not contradict(inst, args)
+                ):
+                    # A security stored without ISIN may be this one; a sure match goes first.
+                    pairs.append((inst.get("isin") is None, days, index, t["id"], t))
+        found: dict[int, dict] = {}
+        taken: set[int] = set()
+        for _, _, index, tx_id, t in sorted(pairs, key=lambda p: p[:4]):
+            if index not in found and tx_id not in taken:
+                found[index] = t
+                taken.add(tx_id)
+        return found
 
     async def proposals(self, bank_id: str, account_id: str, portfolio_id: int) -> dict:
         self._begin("sync_proposals")
@@ -631,12 +677,18 @@ class BankService:
         differences, bookings, review = [], [], []
         positions = fifo.replay(store.transactions_of(portfolio_id)).positions()
         local: dict[str | None, float] = {}
+        without_isin: dict[int, float] = {}
         for i, lots in positions.items():
             isin = store.instrument(i).get("isin")
-            local[isin] = local.get(isin, 0) + sum(lot.quantity for lot in lots)
+            held = sum(lot.quantity for lot in lots)
+            if isin is None:
+                without_isin[i] = held
+            else:
+                local[isin] = local.get(isin, 0) + held
         # Only compare reported instruments: an absent position can mean a partial bank answer.
         if holdings:
             totals: dict[str, float] = {}
+            wkns: dict[str, str | None] = {}
             for row in holdings["data"]["rows"]:
                 if (
                     row["quantity_type"] != "units"
@@ -646,8 +698,13 @@ class BankService:
                     review.append({"reason": "unsupported_holding", "row": row})
                     continue
                 totals[row["isin"]] = totals.get(row["isin"], 0) + row["quantity"]
+                wkns[row["isin"]] = wkns.get(row["isin"]) or row["wkn"]
             for isin, quantity in totals.items():
                 current = local.get(isin, 0)
+                known = store.find_instrument(isin=isin, wkn=wkns[isin])
+                if known and known["isin"] is None:
+                    # Booked by WKN only.
+                    current += without_isin.pop(known["id"], 0)
                 if not math.isclose(quantity, current, rel_tol=1e-10, abs_tol=1e-10):
                     differences.append(
                         {
@@ -736,9 +793,46 @@ class BankService:
                         else "unknown_cost",
                     }
                 )
+        doubles = self._duplicates(portfolio_id, bookings)
+        possible = []
+        for index, booked in doubles.items():
+            booking = bookings[index]
+            reference = booking["arguments"]["external_ref"]
+            link = {"transaction_id": booked["id"], "external_ref": reference}
+            if booked["date"] != booking["arguments"]["date"]:
+                link["date"] = booking["arguments"]["date"]
+            possible.append(
+                {
+                    "existing_transaction": self.portfolio.tx_out(booked),
+                    "if_same_booking": {
+                        "tool": "portfolio_edit_transaction",
+                        "arguments": link,
+                        "effect": "Gives the existing transaction the bank's reference and date, "
+                        "so it is recognized from then on; books nothing.",
+                    }
+                    if not booked["external_ref"]
+                    else {
+                        "tool": None,
+                        "effect": "Nothing to do; the existing transaction keeps its own "
+                        "reference and stays listed here.",
+                    },
+                    "if_another_booking": booking,
+                    "requires_review": True,
+                }
+            )
+        bookings = [b for i, b in enumerate(bookings) if i not in doubles]
         data = {
             "differences": differences,
             "booking_proposals": bookings,
+            "possible_duplicates": possible,
+            "positions_without_isin": [
+                {
+                    "instrument": {"id": i, "label": instrument_label(store.instrument(i))},
+                    "quantity": quantity,
+                }
+                for i, quantity in without_isin.items()
+                if store.instrument(i)["kind"] == "security"
+            ],
             "requires_classification": review,
             "changes": [],
             "snapshots": {
@@ -751,10 +845,13 @@ class BankService:
             "note": (
                 "Proposals only. Review net settlement prices (fees/taxes are not sep"
                 "arated); use explicit portfolio tools to accept. Missing bank positi"
-                "ons are never proposed as zero."
+                "ons are never proposed as zero. A possible duplicate is already in the "
+                "portfolio with the same type and quantity on a nearby date: ask the owner "
+                "before booking it. Positions without an ISIN cannot be compared; add it with "
+                "portfolio_edit_instrument."
             ),
         }
-        self.report["rows"] = len(differences) + len(bookings)
+        self.report["rows"] = len(differences) + len(bookings) + len(possible)
         return self._out(data)
 
     async def close(self) -> None:

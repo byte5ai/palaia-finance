@@ -380,11 +380,23 @@ reading where there was a choice:
   `delete_transactions` is set; deleting the linked CoinTracking portfolio
   unlinks it). `portfolio_add_transactions` answers per item with booked,
   replaced_provisional, duplicate (with the existing transaction) or failed
-  (with the reason), at most 500 items per call.
+  (with the reason), at most 500 items per call. Items are booked by date, on
+  one day buys and deliveries in first; the results keep the given order.
 - **Instruments:** an ISIN or a coin identifies an instrument; without an
   ISIN, symbol and exchange do. Quotes go by ISIN, so every service picks its
   own listing; an instrument named only by WKN takes the listing of the
   service that resolved it. A WKN no active service resolves is refused.
+  Since 0.2.1 a security named in another way is found before a new one is
+  stored: a German ISIN contains the WKN; otherwise the FIGI, or symbol and
+  exchange, of the listings a search returns are compared with the stored
+  ones. Two different ISINs or WKNs are always two securities. A mere
+  resemblance (a symbol without exchange, the same name) books nothing and
+  asks; `separate_instrument` answers that it is another one. Later bookings
+  add missing details; a symbol without exchange is added only to a US ISIN,
+  because services take it for a US symbol. A security no service resolved is
+  looked up again, after a minute when a limit or an outage was the reason,
+  else after a day. `portfolio_edit_instrument` corrects a stored security
+  and `portfolio_merge_instruments` joins two entries of one.
 - **Cost and result:** a buy's or priced delivery's cost includes its fees
   and taxes; a sale's result is the proceeds less the sale's fees, shared by
   quantity across the closed lots, less their cost. Taxes on a sale are
@@ -404,7 +416,10 @@ reading where there was a choice:
 - **Supplied prices:** one per instrument, the newest; an older one is
   refused. Trading days are Monday to Friday; exchange holidays are not
   known and count. A supplied price is stale when more than the set number
-  of trading days lie between its day and today.
+  of trading days lie between its day and today. One from before a split is
+  divided by the split's ratio; one from the split's own day that was supplied
+  before the split was recorded is not used, because it is unknown on which
+  side it stands.
 - **Plausibility:** default threshold 50 %, warrants and certificates
   150 %. A reference counts only in the price's currency (minor units
   converted). Only security quotes carry a previous close. The last
@@ -413,7 +428,18 @@ reading where there was a choice:
   linked portfolio are not stored either. A corporate action resets
   everything stored before it was recorded or before its date, and every
   transaction booked before it. A confirmation is bound to a hash of the
-  reference value it confirmed; a new confirmation replaces the old one.
+  reference value it confirmed; a new confirmation replaces the old one. It
+  keeps the confirmed price as a multiple of the reference value with two
+  significant digits (never the price, which some services forbid storing) and
+  covers prices within the threshold around it.
+- **Answer sizes:** `history` covers one year of daily bars unless a start is
+  named (five years weekly, 20 monthly, days for intraday), `history` and
+  `crypto_history` return at most `limit` bars (500), and `portfolio_list`
+  lists single lots only with `include_lots`. Each limit is named in a warning
+  when it cut something.
+- **Indicators:** computed from split-adjusted prices, or from the adjusted
+  closes (splits and distributions) with open, high and low scaled alike;
+  from prices as traded only when a service has nothing else, with a warning.
 - **Linked CoinTracking portfolio:** positions from `getBalance`, valued at
   CoinTracking's own price; cost is not taken over, so its gain total is
   marked incomplete. The double-count flag also applies when only one
@@ -752,7 +778,7 @@ service, without a live call; the unit rules from section 7 are covered there.
 | Group | Tools |
 |---|---|
 | Market data | `coverage`, `search_instrument`, `quote`, `history`, `indicators` (SMA, EMA, RSI, MACD, Bollinger, ATR … computed from the fetched history; own implementation of the standard formulas, nothing taken from TradingView/Pine), `fx_convert`, `crypto_quote`, `crypto_history`, `crypto_portfolio` (CoinTracking) |
-| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_add_transactions`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `price_supply` |
+| Portfolio | `portfolio_list`, `portfolio_closed`, `portfolio_holdings_history`, `portfolio_add_transaction`, `portfolio_add_transactions`, `portfolio_edit_transaction`, `portfolio_delete_transaction`, `portfolio_transactions` (filter includes provisional ones), `portfolio_corporate_action`, `portfolio_confirm_price`, `portfolio_link_cointracking`, `portfolio_edit_instrument`, `portfolio_merge_instruments`, `price_supply` |
 | Watchlists | `watchlist_list`, `watchlist_add`, `watchlist_remove`, `watchlist_edit` |
 | Bank | `bank_accounts`, `bank_transactions`, `bank_depot_holdings`, `bank_depot_transactions`, `bank_continue` (after approval in the bank's app), `bank_cancel` (give up a pending approval), `bank_sync_proposals` (differences to the portfolio) |
 

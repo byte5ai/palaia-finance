@@ -13,8 +13,11 @@ allows storing (plan 6.3, section 2).
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from collections.abc import Callable, Sequence
+import time
+from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -52,10 +55,16 @@ from .plausibility import (
     to_major,
     trading_days_between,
 )
-from .store import NotStorable, Store, StoreError
+from .store import NotStorable, Store, StoreError, wkn_of
 
 PROVIDER = "palaia-finance"
 MAX_VALUATION_DATES = 12
+#: Seconds until a security no service resolved is looked up again: soon when
+#: a limit or an outage was the reason, else once a day.
+RETRY_SOON = 60.0
+RETRY_LATER = 86_400.0
+#: Securities one ``portfolio_list`` looks up again.
+MAX_LOOKUPS = 10
 
 
 class PortfolioError(Exception):
@@ -100,6 +109,23 @@ def symbol_out(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _pair(symbol: str | None, exchange: str | None) -> tuple[str, str] | None:
+    return (symbol.upper(), exchange) if symbol and exchange else None
+
+
+def _plain(name: str | None) -> str:
+    return re.sub(r"[^0-9a-z]", "", (name or "").casefold())
+
+
+def contradict(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two securities' identifiers say that they are different."""
+    if a.get("isin") and b.get("isin"):
+        return a["isin"] != b["isin"]
+    wkn_a = a.get("wkn") or wkn_of(a.get("isin"))
+    wkn_b = b.get("wkn") or wkn_of(b.get("isin"))
+    return bool(wkn_a and wkn_b and wkn_a != wkn_b)
+
+
 def portfolio_out(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -131,6 +157,10 @@ class Priced:
     supplied_source: str | None = None
     stale: bool = False
     age_trading_days: int | None = None
+    #: A supplied price from before a split: the price as supplied, and the
+    #: new units per old one it was converted with.
+    supplied_value: float | None = None
+    split_factor: float | None = None
 
     @property
     def major(self) -> float:
@@ -150,6 +180,11 @@ class Priced:
             out["supplied_by"] = self.supplied_source
             out["age_trading_days"] = self.age_trading_days
             out["stale"] = self.stale
+            if self.split_factor is not None:
+                out["converted_for_split"] = {
+                    "supplied_price": self.supplied_value,
+                    "units_per_old_unit": self.split_factor,
+                }
         if self.origin == "cointracking":
             out["note"] = "CoinTracking's own price for the linked portfolio"
         return out
@@ -169,6 +204,8 @@ class Call:
     checks: dict[tuple[int, str], Check] = field(default_factory=dict)
     rates: dict[tuple[str, str, date | None], float | None] = field(default_factory=dict)
     cointracking: Envelope | None = None
+    #: Securities looked up again in this call.
+    lookups: int = 0
 
     def warn(self, code: str, message: str, provider: str | None = None) -> None:
         if not any(w.code == code and w.message == message for w in self.warnings):
@@ -203,10 +240,12 @@ class Call:
 
 @dataclass
 class Resolved:
-    """A stored instrument (``row``), or the fields to store for a new one."""
+    """A stored instrument (``row``) with the fields to add to it (``fill``),
+    or the fields to store for a new one."""
 
     row: dict[str, Any] | None
     fields: dict[str, Any] | None = None
+    fill: dict[str, Any] = field(default_factory=dict)
 
 
 def _storable(env: Envelope) -> bool:
@@ -230,6 +269,8 @@ class PortfolioService:
         self._open_store = open_store or (lambda: Store.open(settings.data_dir))
         self._store: Store | None = None
         self.today = today or (lambda: datetime.now(UTC).date())
+        #: When an unresolved instrument may be looked up again (monotonic).
+        self._retry_at: dict[int, float] = {}
 
     @property
     def store(self) -> Store:
@@ -349,14 +390,27 @@ class PortfolioService:
         assert resolved.row is not None
         return resolved.row
 
-    async def resolve(self, call: Call, inp: InstrumentInput, *, create: bool = True) -> Resolved:
+    async def resolve(
+        self,
+        call: Call,
+        inp: InstrumentInput,
+        *,
+        create: bool = True,
+        other_than: int | None = None,
+    ) -> Resolved:
         """The stored instrument ``inp`` names, or what to store for it on
         first use, resolved through the active services (plan 6.6). Nothing
         is written here; :meth:`materialize` stores it inside the booking's
-        database transaction, so no await happens while that is open."""
+        database transaction, so no await happens while that is open.
+
+        A security that is stored under another identifier is found by its
+        listing; when it only resembles a stored one, the caller is asked.
+        ``other_than`` is an instrument it is known not to be: the old one of
+        a corporate action, whose new one may keep symbol, name and FIGI."""
         store = self.store
         if inp.instrument_id:
-            return Resolved(self._instrument(inp.instrument_id))
+            row = self._instrument(inp.instrument_id)
+            return await self._completed(call, row, inp) if create else Resolved(row)
         if inp.coin:
             coin = inp.coin.strip().upper()
             row = store.find_instrument(coin=coin)
@@ -386,16 +440,215 @@ class PortfolioService:
                     f"{instrument_label(row)} is stored with the exchange {row['exchange']}; "
                     f"used that stored instrument, not {inp.exchange}.",
                 )
-            return Resolved(row)
+            return await self._completed(call, row, inp) if create else Resolved(row)
+        given = {
+            "isin": inp.isin,
+            "wkn": inp.wkn,
+            "symbol": inp.symbol,
+            "exchange": inp.exchange,
+        }
+        if not inp.separate:
+            row = self._twin(call, given, other_than, ask=False)
+            if row is not None:
+                return await self._completed(call, row, inp) if create else Resolved(row)
         if not create:
+            self._twin(call, given, other_than, ask=True)
             raise PortfolioError(f"No stored instrument for {inp.label()}.")
         fields = await self._search(call, inp)
+        if not inp.separate:
+            row = self._twin(call, fields, other_than, ask=other_than is None)
+            if row is not None:
+                call.warn(
+                    "matched",
+                    f"{inp.label()} is the stored security {instrument_label(row)} "
+                    f"(instrument {row['id']}); used that one.",
+                )
+                return await self._completed(call, row, inp)
         return Resolved(None, fields)
 
+    def _twin(
+        self, call: Call, fields: dict[str, Any], other_than: int | None, *, ask: bool
+    ) -> dict[str, Any] | None:
+        """The stored security that ``fields`` (identifiers, and after a
+        search the listings found) name in another way: the same FIGI, or the
+        same symbol on the same exchange. When a stored one only resembles
+        it, ``ask`` refuses and names it, so that the owner decides."""
+        listings = fields.get("_listings") or []
+        figis = {m["figi"] for m in listings if m.get("figi")}
+        pairs = {_pair(m.get("symbol"), m.get("exchange")) for m in listings}
+        pairs.add(_pair(fields.get("symbol"), fields.get("exchange")))
+        symbols = {str(m["symbol"]).upper() for m in listings if m.get("symbol")}
+        if fields.get("symbol"):
+            symbols.add(str(fields["symbol"]).upper())
+        name = _plain(fields.get("_name"))
+
+        def bare(x: dict[str, Any]) -> bool:
+            """Only a symbol: which exchange's was meant is a guess."""
+            return x.get("_bare", not (x.get("isin") or x.get("wkn") or x.get("exchange")))
+
+        likely: list[dict[str, Any]] = []
+        for row in self.store.instruments():
+            if row["kind"] != "security" or row["id"] == other_than or contradict(row, fields):
+                continue
+            kept = self.store.symbols(int(row["id"]))
+            stored = {_pair(k["symbol"], k["exchange"]) for k in kept}
+            stored.add(_pair(row["symbol"], row["exchange"]))
+            same = bool((row["figi"] and row["figi"] in figis) or (pairs & stored) - {None})
+            if same and not bare(row) and not bare(fields):
+                return row
+            stored_symbols = {str(k["symbol"]).upper() for k in kept}
+            if row["symbol"]:
+                stored_symbols.add(str(row["symbol"]).upper())
+            if (
+                same
+                or ((bare(row) or bare(fields)) and symbols & stored_symbols)
+                or (
+                    name
+                    and name == _plain(row["name"])
+                    and (
+                        "other" in (row["type"], fields.get("type"))
+                        or row["type"] == fields.get("type")
+                    )
+                )
+            ):
+                likely.append(row)
+        if likely and ask:
+            named = ", ".join(f"{r['id']} ({instrument_label(r)})" for r in likely[:5])
+            asked = fields.get("isin") or fields.get("wkn") or fields.get("symbol")
+            text = (
+                f"{asked} is probably a stored security: instrument {named}. If it is, repeat "
+                "with that instrument_id; if it is another security, repeat with "
+                "separate_instrument true."
+            )
+            call.warn("possible_same_instrument", text)
+            raise PortfolioError(text)
+        return None
+
+    async def _completed(self, call: Call, row: dict[str, Any], inp: InstrumentInput) -> Resolved:
+        """A stored security with what ``inp`` adds to it, and with what the
+        services say when none could resolve it before."""
+        if row["kind"] != "security":
+            return Resolved(row)
+        store = self.store
+        fill: dict[str, Any] = {}
+        merged = {**row}
+
+        def add(**values: Any) -> None:
+            fill.update(values)
+            merged.update(values)
+
+        if inp.isin and not row["isin"]:
+            if not isin_valid(inp.isin):
+                raise PortfolioError(f"{inp.isin} is not a valid ISIN (check digit).")
+            other = store.find_instrument(isin=inp.isin)
+            if other is None or other["id"] == row["id"]:
+                add(isin=inp.isin)
+        if inp.wkn and not row["wkn"] and not contradict({"wkn": inp.wkn}, merged):
+            other = store.find_instrument(wkn=inp.wkn)
+            if other is None or other["id"] == row["id"]:
+                add(wkn=inp.wkn)
+        if inp.symbol and not row["symbol"]:
+            if inp.exchange or row["exchange"] or str(merged["isin"] or "").startswith("US"):
+                add(symbol=inp.symbol, exchange=inp.exchange or row["exchange"])
+            else:
+                # Alone, some services take it for a US symbol: another company's.
+                call.warn(
+                    "assumption",
+                    f"The symbol {inp.symbol} was not kept for {instrument_label(row)}: name its "
+                    "exchange (MIC) too.",
+                )
+        elif inp.exchange and not row["exchange"] and inp.symbol == row["symbol"]:
+            add(exchange=inp.exchange)
+        if inp.type and row["type"] == "other":
+            add(type=inp.type)
+        found = await self._look_up_again(call, merged)
+        return Resolved(row, None, {**fill, **found})
+
+    async def _look_up_again(
+        self, call: Call, row: dict[str, Any], *, now: bool = False
+    ) -> dict[str, Any]:
+        """What the services say about a stored security that none could
+        resolve before; empty when it is resolved or was asked too recently."""
+        inst_id = int(row["id"])
+        if row["kind"] != "security" or row["resolved_by"] != "caller":
+            return {}
+        if not now and time.monotonic() < self._retry_at.get(inst_id, 0.0):
+            return {}
+        scratch = Call()
+        try:
+            found = await self._search(
+                scratch,
+                InstrumentInput(
+                    isin=row["isin"],
+                    wkn=row["wkn"],
+                    symbol=row["symbol"],
+                    exchange=row["exchange"],
+                    type=row["type"] if row["type"] != "other" else None,
+                ),
+            )
+        except (PortfolioError, ValueError):
+            self._retry_at[inst_id] = time.monotonic() + RETRY_SOON
+            return {}
+        self._retry_at[inst_id] = time.monotonic() + found["_retry_in"]
+        if found["resolved_by"] == "caller":
+            return {"_limited": True} if found.get("_limited") else {}
+        call.notices.extend(n for n in scratch.notices if n not in call.notices)
+        call.services.extend(s for s in scratch.services if s not in call.services)
+        fill = {
+            k: found[k]
+            for k in ("name", "figi", "currency", "symbol", "exchange")
+            if found.get(k) and not row[k]
+        }
+        if found.get("isin") and not row["isin"]:
+            if self.store.find_instrument(isin=found["isin"]) in (
+                None,
+                self.store.instrument(inst_id),
+            ):
+                fill["isin"] = found["isin"]
+        if row["type"] == "other" and found["type"] != "other":
+            fill["type"] = found["type"]
+        fill["resolved_by"] = found["resolved_by"]
+        if found.get("_listing"):
+            fill["_listing"] = found["_listing"]
+        return fill
+
+    def _complete(self, row: dict[str, Any], fill: dict[str, Any]) -> tuple[Any, Any]:
+        """Write what :meth:`_completed` found; ``(row, change)``."""
+        fields = {k: v for k, v in fill.items() if not k.startswith("_")}
+        if not fields:
+            return row, None
+        after = self.store.update_instrument(int(row["id"]), fields)
+        change: dict[str, Any] = {
+            "action": "edited",
+            "entity": "instrument",
+            "id": row["id"],
+            "before": instrument_out(row),
+            "after": instrument_out(after),
+        }
+        self._keep_listing(after, fill.get("_listing"), change)
+        return after, change
+
+    def _keep_listing(
+        self, row: dict[str, Any], listing: dict[str, Any] | None, change: dict[str, Any]
+    ) -> None:
+        """The resolving service's own symbol, kept with the instrument so
+        its symbols per service (6.5) need no second request."""
+        if not listing:
+            return
+        kept = self.store.put_symbol(
+            int(row["id"]),
+            listing["service"],
+            listing["symbol"],
+            listing.get("exchange"),
+            listing.get("provider_symbol"),
+        )
+        change["symbols"] = [symbol_out(kept)] if kept else []
+
     def materialize(self, resolved: Resolved) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        """Store a resolved instrument if it is new; ``(row, change)``."""
+        """Store a resolved instrument if it is new, or add what a stored one
+        lacked; ``(row, change)``."""
         if resolved.row is not None:
-            return resolved.row, None
+            return self._complete(resolved.row, resolved.fill)
         fields = resolved.fields or {}
         store = self.store
         existing = store.find_instrument(
@@ -413,18 +666,9 @@ class PortfolioService:
             "entity": "instrument",
             "after": instrument_out(row),
         }
-        listing = fields.get("_listing")
-        if listing:
-            # The resolving service's own symbol, kept with the instrument
-            # so its symbols per service (6.5) need no second request.
-            kept = store.put_symbol(
-                int(row["id"]),
-                listing["service"],
-                listing["symbol"],
-                listing.get("exchange"),
-                listing.get("provider_symbol"),
-            )
-            change["symbols"] = [symbol_out(kept)] if kept else []
+        self._keep_listing(row, fields.get("_listing"), change)
+        if fields.get("_retry_in") is not None:
+            self._retry_at[int(row["id"])] = time.monotonic() + fields["_retry_in"]
         return row, change
 
     async def _search(self, call: Call, inp: InstrumentInput) -> dict[str, Any]:
@@ -449,8 +693,22 @@ class PortfolioService:
         matches = (env.data or {}).get("instruments") or []
         match = _pick(matches, inp)
         storable = _storable(env)
+        # Only for the comparison with the stored securities, never stored.
+        fields["_listings"] = _family(matches, match, inp)
+        fields["_name"] = match.get("name") if fields["_listings"] else None
+        fields["_bare"] = not (inp.isin or inp.wkn or inp.exchange)
+        codes = {w.code for w in env.warnings}
+        limited = match is None and "quota" in codes
+        fields["_limited"] = limited
+        soon = match is None and bool(codes & {"quota", "service_error"})
+        fields["_retry_in"] = RETRY_SOON if soon else RETRY_LATER
         if match is None or not storable:
             if inp.isin is None and inp.symbol is None:
+                if limited:
+                    raise PortfolioError(
+                        f"The WKN {inp.wkn} could not be looked up: a request limit is reached. "
+                        "Try again in a minute, or name the security by ISIN."
+                    )
                 why = (
                     "could not be resolved by an active service"
                     if match is None
@@ -459,7 +717,14 @@ class PortfolioService:
                 raise PortfolioError(
                     f"The WKN {inp.wkn} {why}; name the security by ISIN or by symbol and exchange."
                 )
-            if match is None:
+            if limited:
+                call.warn(
+                    "lookup_limit",
+                    f"{inp.label()}: stored as given, because a request limit for looking up "
+                    "securities is reached (see the quota warning). Its name and type are "
+                    "looked up again with a later booking or portfolio_list.",
+                )
+            elif match is None:
                 call.warn(
                     "not_resolved",
                     f"{inp.label()}: no active service could resolve it; stored as given.",
@@ -501,6 +766,165 @@ class PortfolioService:
                 "provider_symbol": match.get("provider_symbol"),
             }
         return fields
+
+    # ------------------------------------------------ stored instruments
+
+    async def edit_instrument(
+        self, instrument_id: int, given: dict[str, Any], clear: Collection[str] = ()
+    ) -> dict[str, Any]:
+        """Correct a stored security. New identifiers can name another
+        listing, so what was kept for the former one is dropped and the
+        services are asked for what is missing."""
+
+        async def run(call: Call) -> Any:
+            store = self.store
+            row = self._instrument(instrument_id)
+            fields = {k: v for k, v in given.items() if v is not None}
+            if row["kind"] != "security":
+                raise PortfolioError(
+                    "A coin is named by its symbol alone; there is nothing to edit."
+                )
+            for name in clear:
+                if name not in ("isin", "wkn", "symbol", "exchange", "name"):
+                    raise PortfolioError(
+                        f"{name!r} cannot be cleared; clear one of isin, wkn, symbol, exchange "
+                        "and name."
+                    )
+                if name in fields:
+                    raise PortfolioError(f"{name} is both given and cleared.")
+                fields[name] = None
+            if fields.get("currency"):
+                fields["currency"] = check_currency(fields["currency"])
+            if fields.get("isin") and not isin_valid(fields["isin"]):
+                raise PortfolioError(f"{fields['isin']} is not a valid ISIN (check digit).")
+            fields = {k: v for k, v in fields.items() if row[k] != v}
+            if not fields:
+                return {"changes": []}
+            merged = {**row, **fields}
+            if not (merged["isin"] or merged["symbol"]):
+                raise PortfolioError("A security needs an ISIN or a symbol.")
+            if (
+                merged["isin"]
+                and merged["wkn"]
+                and wkn_of(merged["isin"])
+                not in (
+                    None,
+                    merged["wkn"],
+                )
+            ):
+                raise PortfolioError(
+                    f"The ISIN {merged['isin']} contains the WKN {wkn_of(merged['isin'])}, not "
+                    f"{merged['wkn']}; correct or clear the other one too."
+                )
+            for ident in (
+                {"isin": merged["isin"]},
+                {"wkn": merged["wkn"]},
+                {"symbol": merged["symbol"], "exchange": merged["exchange"]},
+            ):
+                other = store.find_instrument(**ident) if any(ident.values()) else None
+                if other is not None and other["id"] != instrument_id:
+                    raise PortfolioError(
+                        f"Instrument {other['id']} ({instrument_label(other)}) has these "
+                        "identifiers already. If both are the same security, join them with "
+                        "portfolio_merge_instruments."
+                    )
+            moved = bool({"isin", "wkn", "symbol", "exchange"} & set(fields))
+            if moved:
+                # What a service said was about the former identifiers when one
+                # of them was replaced; when one was only added, it still holds.
+                replaced = any(
+                    row[k] is not None for k in ("isin", "wkn", "symbol", "exchange") if k in fields
+                )
+                if replaced:
+                    for k in ("name", "figi", "currency"):
+                        fields.setdefault(k, None)
+                fields["resolved_by"] = "caller"
+            found = await self._look_up_again(call, {**row, **fields}, now=True)
+            found = {k: v for k, v in found.items() if k not in given or given[k] is None}
+            if fields.get("resolved_by") == "caller" and "resolved_by" not in found:
+                call.warn(
+                    "not_resolved",
+                    f"No active service could resolve {instrument_label({**row, **fields})}; "
+                    "stored as given.",
+                )
+            for name in clear:
+                found.pop(name, None)
+            with store.transaction():
+                if moved:
+                    store.forget_listing(instrument_id)
+                _, change = self._complete(row, {**fields, **found})
+            return {"changes": [change] if change else []}
+
+        return await self._guarded(run)
+
+    async def merge_instruments(self, old_id: int, new_id: int) -> dict[str, Any]:
+        """Join two entries of one security: everything of ``old_id`` moves to
+        ``new_id``, which keeps its own details and takes over missing ones."""
+
+        async def run(call: Call) -> Any:
+            store = self.store
+            old, new = self._instrument(old_id), self._instrument(new_id)
+            if old_id == new_id:
+                raise PortfolioError("Name two different instruments.")
+            if old["kind"] != "security" or new["kind"] != "security":
+                raise PortfolioError("Only securities can be joined.")
+            if contradict(old, new):
+                raise PortfolioError(
+                    f"{instrument_label(old)} and {instrument_label(new)} have different ISINs or "
+                    "WKNs, so they are different securities. Record a change of ISIN with "
+                    "portfolio_corporate_action; correct a wrong one with "
+                    "portfolio_edit_instrument."
+                )
+            if old_id in self.lineage(new_id) or new_id in self.lineage(old_id):
+                raise PortfolioError(
+                    "A corporate action links the two, so they are different securities."
+                )
+            fill = {
+                k: old[k]
+                for k in ("isin", "wkn", "name", "figi", "currency")
+                if old[k] and not new[k]
+            }
+            if old["symbol"] and not new["symbol"]:
+                fill.update(symbol=old["symbol"], exchange=old["exchange"])
+            if new["type"] == "other":
+                fill["type"] = old["type"]
+            if new["resolved_by"] == "caller":
+                fill["resolved_by"] = old["resolved_by"]
+            with store.transaction():
+                done = store.merge_instrument(old_id, new_id)
+                after = store.update_instrument(new_id, fill)
+                for row in store.portfolios():
+                    self._check_portfolio(int(row["id"]))
+            self._retry_at.pop(old_id, None)
+            return {
+                "changes": [
+                    {
+                        "action": "merged",
+                        "entity": "instrument",
+                        "id": new_id,
+                        "deleted": instrument_out(old),
+                        "before": instrument_out(new),
+                        "after": instrument_out(after),
+                        "moved_transactions": done["moved"],
+                        "removed_double_actions": [
+                            {
+                                k: a[k]
+                                for k in (
+                                    "id",
+                                    "portfolio_id",
+                                    "type",
+                                    "date",
+                                    "ratio_from",
+                                    "ratio_to",
+                                )
+                            }
+                            for a in done["doubled"]
+                        ],
+                    }
+                ]
+            }
+
+        return await self._guarded(run)
 
     # ------------------------------------------------------ portfolios
 
@@ -612,14 +1036,22 @@ class PortfolioService:
     async def add_transactions(
         self, portfolio_id: int, items: list[TransactionInput | str]
     ) -> dict[str, Any]:
-        """Book many transactions in order (plan 6.2); each item stands
-        alone, so one that fails leaves the others booked. ``items`` holds a
-        validated input or the reason an item is invalid."""
+        """Book many transactions by date, on one day those that add units
+        first, whatever order a statement lists them in (plan 6.2). Each item
+        stands alone, so one that fails leaves the others booked. ``items``
+        holds a validated input or the reason an item is invalid; the results
+        keep the order of the items."""
+
+        def when(entry: tuple[int, TransactionInput | str]) -> tuple[date, bool, int]:
+            index, item = entry
+            if isinstance(item, str):
+                return date.min, False, index
+            return item.date, item.type not in fifo.OPENING, index
 
         async def run(call: Call) -> Any:
             self._writable(portfolio_id)
             results: list[dict[str, Any]] = []
-            for index, item in enumerate(items):
+            for index, item in sorted(enumerate(items), key=when):
                 entry: dict[str, Any] = {"index": index}
                 if isinstance(item, str):
                     entry.update(status="failed", error=item)
@@ -647,6 +1079,7 @@ class PortfolioService:
                     entry["status"] = "replaced_provisional" if "replaced" in kinds else "booked"
                     entry["changes"] = out["changes"]
                 results.append(entry)
+            results.sort(key=lambda r: r["index"])
             counts: dict[str, int] = {}
             for r in results:
                 counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -889,7 +1322,11 @@ class PortfolioService:
                     return {"changes": [], "existing": self.tx_out(existing)}
             changes: list[dict[str, Any]] = []
             old = await self.find(call, instrument)
-            resolved_new = await self.resolve(call, new_instrument) if new_instrument else None
+            resolved_new = (
+                await self.resolve(call, new_instrument, other_than=int(old["id"]))
+                if new_instrument
+                else None
+            )
             with store.transaction():
                 new_id = None
                 if resolved_new is not None:
@@ -1095,19 +1532,57 @@ class PortfolioService:
                     previous_close=env.data.get("previous_close"),
                 )
         if priced is None:
-            priced = self._supplied(inst)
+            priced = self._supplied(call, inst)
         call.prices[key] = priced
         return priced
 
-    def _supplied(self, inst: dict[str, Any]) -> Priced | None:
+    def _split_since(self, inst_id: int, row: dict[str, Any]) -> float | None:
+        """New units per old one through the splits after a supplied price;
+        None when the price's own day has one and it is unknown on which side
+        of it the price stands."""
+        day = str(row["price_time"])[:10]
+        # A split recorded in several portfolios is one split.
+        by_portfolio: dict[int, Counter[tuple[str, float]]] = {}
+        recorded: dict[tuple[str, float], str] = {}
+        for ca in self.store.corporate_actions():
+            if ca["type"] != "split" or int(ca["instrument_id"]) != inst_id or ca["date"] < day:
+                continue
+            split = (str(ca["date"]), float(ca["ratio_to"]) / float(ca["ratio_from"]))
+            by_portfolio.setdefault(int(ca["portfolio_id"]), Counter())[split] += 1
+            recorded[split] = min(recorded.get(split, ca["created_at"]), ca["created_at"])
+        splits: Counter[tuple[str, float]] = Counter()
+        for counted in by_portfolio.values():
+            splits |= counted
+        factor = 1.0
+        for (on, ratio), times in splits.items():
+            if on == day and ratio != 1.0:
+                if row["supplied_at"] <= recorded[(on, ratio)]:
+                    return None
+                # Supplied when the split was known: a price of after it.
+                continue
+            factor *= ratio**times
+        return factor
+
+    def _supplied(self, call: Call, inst: dict[str, Any]) -> Priced | None:
         row = self.store.supplied_price(int(inst["id"]))
         if row is None:
+            return None
+        factor = self._split_since(int(inst["id"]), row)
+        if factor is None:
+            call.warn(
+                "price_before_split",
+                f"The supplied price of {instrument_label(inst)} is from the day of a split and "
+                "was supplied before the split was recorded, so it is not used. Supply the "
+                "price per new unit.",
+            )
             return None
         stamp = datetime.fromisoformat(row["price_time"])
         today = self.today()
         max_age = self.settings.supplied_price_max_age
         return Priced(
-            value=float(row["price"]),
+            value=float(row["price"]) / factor,
+            supplied_value=float(row["price"]) if factor != 1.0 else None,
+            split_factor=factor if factor != 1.0 else None,
             currency=row["currency"],
             unit=row["unit"],
             provider="supplied",
@@ -1142,7 +1617,11 @@ class PortfolioService:
             last_transaction=store.last_priced_transaction(inst_id),
             reset=self._reset(inst_id),
         )
-        confirmed = {c["reference_hash"] for c in store.confirmations(inst_id)}
+        confirmed = {
+            c["reference_hash"]: float(c["confirmed_factor"])
+            for c in store.confirmations(inst_id)
+            if c["confirmed_factor"] is not None
+        }
         result = check(
             priced.major,
             ref,
@@ -1177,15 +1656,15 @@ class PortfolioService:
         return call.cointracking
 
     async def _positions(
-        self, call: Call, portfolio: dict[str, Any]
+        self, call: Call, portfolio: dict[str, Any], with_lots: bool
     ) -> tuple[list[dict[str, Any]], str | None]:
         base = portfolio["base_currency"]
         if portfolio["kind"] == "cointracking":
-            return await self._linked_positions(call, portfolio)
+            return await self._linked_positions(call, portfolio, with_lots)
         book = fifo.replay(self.store.transactions_of(int(portfolio["id"])))
         positions = []
         for inst_id, lots in book.positions().items():
-            inst = self._instrument(inst_id)
+            inst = await self._again(call, self._instrument(inst_id))
             qty = sum(lot.quantity for lot in lots)
             flags: list[str] = []
             if any(lot.provisional for lot in lots):
@@ -1197,7 +1676,9 @@ class PortfolioService:
             out: dict[str, Any] = {
                 "instrument": instrument_out(inst),
                 "quantity": qty,
-                "open_lots": [lot.as_dict() for lot in lots],
+                "open_lot_count": len(lots),
+                "first_opened": min(lot.opened for lot in lots).isoformat(),
+                **({"open_lots": [lot.as_dict() for lot in lots]} if with_lots else {}),
                 "cost": _round(cost),
                 "cost_per_unit": _round(cost / qty) if cost is not None and qty else None,
             }
@@ -1260,8 +1741,21 @@ class PortfolioService:
             out["gain"] = _round(value - cost)
             out["gain_pct"] = _round((value - cost) / cost * 100, 2) if cost else None
 
+    async def _again(self, call: Call, inst: dict[str, Any]) -> dict[str, Any]:
+        """The instrument, looked up again when no service could resolve it."""
+        if inst["resolved_by"] != "caller" or call.lookups >= MAX_LOOKUPS:
+            return inst
+        if time.monotonic() < self._retry_at.get(int(inst["id"]), 0.0):
+            return inst
+        call.lookups += 1
+        fill = await self._look_up_again(call, inst)
+        if fill.get("_limited"):
+            call.lookups = MAX_LOOKUPS
+        with self.store.transaction():
+            return self._complete(inst, fill)[0]
+
     async def _linked_positions(
-        self, call: Call, portfolio: dict[str, Any]
+        self, call: Call, portfolio: dict[str, Any], with_lots: bool = False
     ) -> tuple[list[dict[str, Any]], str | None]:
         env = await self._cointracking(call)
         if env.data is None:
@@ -1284,7 +1778,7 @@ class PortfolioService:
                 if inst
                 else {"kind": "crypto", "coin": coin, "label": coin},
                 "quantity": amount,
-                "open_lots": [],
+                **({"open_lots": []} if with_lots else {}),
                 "cost": None,
                 "cost_per_unit": None,
                 "cost_note": "CoinTracking computes cost and gains itself; see crypto_portfolio "
@@ -1323,27 +1817,34 @@ class PortfolioService:
         return positions, None
 
     async def portfolio_list(
-        self, portfolio_id: int | None = None, total_currency: str | None = None
+        self,
+        portfolio_id: int | None = None,
+        total_currency: str | None = None,
+        with_lots: bool = False,
     ) -> dict[str, Any]:
         async def run(call: Call) -> Any:
-            return await self.overview(call, portfolio_id, total_currency)
+            return await self.overview(call, portfolio_id, total_currency, with_lots)
 
         return await self._guarded(run)
 
     async def overview(
-        self, call: Call, portfolio_id: int | None = None, total_currency: str | None = None
+        self,
+        call: Call,
+        portfolio_id: int | None = None,
+        total_currency: str | None = None,
+        with_lots: bool = False,
     ) -> dict[str, Any]:
-        """Positions and totals of one or all portfolios (plan 6.3, section 7).
-        The dashboard view uses this too."""
+        """Positions and totals of one or all portfolios (plan 6.3, section 7)."""
         store = self.store
         rows = [self._portfolio(portfolio_id)] if portfolio_id else store.portfolios()
         results = []
         for row in rows:
-            positions, error = await self._positions(call, row)
+            positions, error = await self._positions(call, row, with_lots)
             results.append(
                 {"portfolio": portfolio_out(row), "positions": positions, "error": error}
             )
         await self._double_counts(call, results, portfolio_id is None)
+        self._same_twice(call, results)
         for res in results:
             res["totals"] = _totals(
                 res["positions"], res["portfolio"]["base_currency"], res["error"]
@@ -1402,6 +1903,32 @@ class PortfolioService:
             "so possibly counted twice: " + ", ".join(sorted(str(c) for c in both)) + ". Keep "
             "each coin in one of them.",
         )
+
+    def _same_twice(self, call: Call, results: list[dict[str, Any]]) -> None:
+        """Held securities stored twice, as versions before 0.2.1 did when one
+        was named by ISIN and once by WKN or symbol."""
+        ids = {
+            int(p["instrument"]["id"])
+            for r in results
+            for p in r["positions"]
+            if p["instrument"].get("kind") == "security"
+        }
+        seen: list[tuple[dict[str, Any], set[Any]]] = []
+        for inst_id in sorted(ids):
+            row = self._instrument(inst_id)
+            marks: set[Any] = {_pair(row["symbol"], row["exchange"]), row["figi"]}
+            marks |= {_pair(s["symbol"], s["exchange"]) for s in self.store.symbols(inst_id)}
+            marks.add(row["wkn"] or wkn_of(row["isin"]))
+            marks.discard(None)
+            for other, known in seen:
+                if marks & known and not contradict(row, other):
+                    call.warn(
+                        "possible_same_instrument",
+                        f"Instruments {other['id']} ({instrument_label(other)}) and {inst_id} "
+                        f"({instrument_label(row)}) are probably the same security, stored "
+                        "twice. If the owner agrees, join them with portfolio_merge_instruments.",
+                    )
+            seen.append((row, marks))
 
     async def _overall(
         self, call: Call, results: list[dict[str, Any]], total_currency: str | None
@@ -1478,7 +2005,11 @@ class PortfolioService:
                 return {"changes": [], "plausibility": result.as_dict()}
             with self.store.transaction():
                 row = self.store.add_confirmation(
-                    int(inst["id"]), result.reference.kind, result.reference.key, reason_text
+                    int(inst["id"]),
+                    result.reference.kind,
+                    result.reference.key,
+                    reason_text,
+                    priced.major / result.reference.value,
                 )
             call.checks.clear()
             return {
@@ -1493,7 +2024,8 @@ class PortfolioService:
                             "price": priced.as_dict(),
                             "change_pct": round(result.change_pct or 0.0, 2),
                             "reason": reason_text,
-                            "expires": "with the next reference value",
+                            "expires": "with the next reference value, or when the price moves "
+                            f"more than {result.threshold_pct:g} % from the confirmed one",
                         },
                     }
                 ]
@@ -1779,6 +2311,26 @@ def _pick(matches: list[dict[str, Any]], inp: InstrumentInput) -> dict[str, Any]
         if on:
             return on[0]
     return pool[0]
+
+
+def _family(
+    matches: list[dict[str, Any]], match: dict[str, Any] | None, inp: InstrumentInput
+) -> list[dict[str, Any]]:
+    """The listings of the security that was asked for: the match, and those
+    with its ISIN or share class. None when the match is only a namesake on
+    another exchange than the one named."""
+    if match is None:
+        return []
+    if not (inp.isin or inp.wkn) and inp.exchange and match.get("exchange") != inp.exchange:
+        return []
+    share = (match.get("extras") or {}).get("share_class_figi")
+    return [
+        m
+        for m in matches
+        if m is match
+        or (match.get("isin") and m.get("isin") == match["isin"])
+        or (share and (m.get("extras") or {}).get("share_class_figi") == share)
+    ]
 
 
 def _dt(value: Any) -> datetime | None:

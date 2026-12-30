@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -72,12 +72,50 @@ GUIDANCE: list[dict[str, Any]] = [
 ]
 
 
+#: Calendar days ``history`` covers when the caller names no start.
+DEFAULT_HISTORY_DAYS: dict[str, int] = {
+    "1m": 5,
+    "5m": 7,
+    "1h": 60,
+    "1d": 365,
+    "1w": 5 * 365,
+    "1mo": 20 * 365,
+}
+#: Bars per answer unless the caller asks for more: about 65,000 characters.
+DEFAULT_BARS = 500
+MAX_BARS = 20_000
+
+
+def _latest(env: Envelope, limit: int) -> dict[str, Any]:
+    """At most ``limit`` bars, the latest ones, and a warning when some are
+    left out."""
+    bars = env.data["bars"] if env.data else []
+    if len(bars) > limit:
+        env.data["bars"] = bars[-limit:]
+        env.warnings.append(
+            Warning_(
+                code="truncated",
+                message=(
+                    f"The period has {len(bars)} bars; these are the latest {limit}, from "
+                    f"{str(env.data['bars'][0]['time'])[:10]}. For the rest, set end to an "
+                    "earlier date, choose a longer interval or raise limit."
+                ),
+            )
+        )
+    return env.model_dump(mode="json")
+
+
 def make_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=httpx.Timeout(20.0, connect=10.0),
         headers={"User-Agent": USER_AGENT},
         follow_redirects=False,
     )
+
+
+def _check_limit(limit: int) -> None:
+    if not 1 <= limit <= MAX_BARS:
+        raise ValueError(f"limit must be between 1 and {MAX_BARS}.")
 
 
 @dataclass
@@ -155,11 +193,27 @@ class FinanceApp:
         )
         return env.model_dump(mode="json")
 
-    async def history(self, request: HistoryRequest) -> dict[str, Any]:
+    async def history(self, request: HistoryRequest, limit: int = DEFAULT_BARS) -> dict[str, Any]:
+        _check_limit(limit)
+        default_start = None
+        if request.start is None:
+            days = DEFAULT_HISTORY_DAYS[request.interval]
+            default_start = (request.end or date.today()) - timedelta(days=days)
+            request = request.model_copy(update={"start": default_start})
         env = await self.router.run(
             "history", request, what=f"price history for {request.instrument.label()}"
         )
-        return env.model_dump(mode="json")
+        if default_start is not None and env.data:
+            env.warnings.append(
+                Warning_(
+                    code="default_period",
+                    message=(
+                        f"No start date given; asked for the time from {default_start.isoformat()}"
+                        ". Set start for an earlier one."
+                    ),
+                )
+            )
+        return _latest(env, limit)
 
     async def fx_convert(self, request: FxRequest) -> dict[str, Any]:
         env = await self.router.run(
@@ -175,13 +229,16 @@ class FinanceApp:
         )
         return env.model_dump(mode="json")
 
-    async def crypto_history(self, request: CryptoHistoryRequest) -> dict[str, Any]:
+    async def crypto_history(
+        self, request: CryptoHistoryRequest, limit: int = DEFAULT_BARS
+    ) -> dict[str, Any]:
+        _check_limit(limit)
         env = await self.router.run(
             "crypto_history",
             request,
             what=f"price history for {request.coin} in {request.vs_currency}",
         )
-        return env.model_dump(mode="json")
+        return _latest(env, limit)
 
     async def crypto_portfolio(self, request: CryptoPortfolioRequest) -> dict[str, Any]:
         env = await self.router.run(
@@ -209,6 +266,7 @@ class FinanceApp:
                 start=start,
                 end=request.end,
                 interval=request.interval,
+                basis="split_adjusted",
             )
             env = await self.router.run(
                 "history", hist_req, what=f"price history for {request.instrument.label()}"
@@ -231,6 +289,24 @@ class FinanceApp:
         if env.data is None:
             return env.model_dump(mode="json")
         bars = env.data["bars"]
+        basis = env.data.get("basis")
+        if basis == "as_traded":
+            adjusted = ind.adjust(bars)
+            if adjusted is not None:
+                bars, basis = adjusted, "adjusted"
+            else:
+                jump = ind.split_like_jump(bars)
+                env.warnings.append(
+                    Warning_(
+                        code="price_basis",
+                        message=(
+                            "Computed from prices as traded; the service delivers none adjusted "
+                            "for splits here. A split within the period makes the values wrong."
+                            + (f" The price jumps like in a split on {jump}." if jump else "")
+                        ),
+                        provider=env.provider,
+                    )
+                )
         try:
             points = ind.compute(request.indicator, params, bars)
         except ValueError as exc:
@@ -249,6 +325,7 @@ class FinanceApp:
             source=f"{source}, {request.interval}",
             currency=currency,
             unit=unit,
+            basis=basis,
             points=points,
         ).model_dump(mode="json")
         return env.model_dump(mode="json")

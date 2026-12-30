@@ -200,6 +200,12 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (bank, account_id)
     );
     """,
+    # 7: how far a confirmed price lay from its reference (price / reference,
+    # two significant digits, so no service's price is kept). Empty for older
+    # confirmations: what they confirmed is unknown, so they no longer count.
+    """
+    ALTER TABLE price_confirmations ADD COLUMN confirmed_factor REAL;
+    """,
 )
 
 
@@ -209,6 +215,11 @@ class StoreError(Exception):
 
 class NotStorable(StoreError):
     """A price from a service whose terms forbid storing it."""
+
+
+def wkn_of(isin: str | None) -> str | None:
+    """The WKN inside a German ISIN (DE, three zeros, WKN, check digit)."""
+    return isin[5:11] if isin and len(isin) == 12 and isin.startswith("DE000") else None
 
 
 def now_iso() -> str:
@@ -422,13 +433,24 @@ class Store:
     ) -> dict[str, Any] | None:
         """The stored instrument these identifiers name, if any. An ISIN or a
         coin decides alone; a WKN next; a symbol only with the same exchange
-        (or both without one)."""
+        (or both without one). A German ISIN contains the WKN, so either finds
+        an instrument stored with the other."""
         if coin:
             return self._one("SELECT * FROM instruments WHERE coin = ?", (coin,))
         if isin:
-            return self._one("SELECT * FROM instruments WHERE isin = ?", (isin,))
+            hit = self._one("SELECT * FROM instruments WHERE isin = ?", (isin,))
+            known = wkn_of(isin) or wkn
+            if hit is None and known:
+                hit = self._one(
+                    "SELECT * FROM instruments WHERE isin IS NULL AND wkn = ? ORDER BY id", (known,)
+                )
+            return hit
         if wkn:
-            hit = self._one("SELECT * FROM instruments WHERE wkn = ? ORDER BY id", (wkn,))
+            hit = self._one(
+                "SELECT * FROM instruments WHERE wkn = ? OR substr(isin, 1, 11) = 'DE000' || ? "
+                "ORDER BY isin IS NULL, id",
+                (wkn, wkn),
+            )
             if hit is not None:
                 return hit
         if symbol:
@@ -462,6 +484,106 @@ class Store:
             (*values, now_iso()),
         )
         return self.instrument(int(cur.lastrowid or 0)) or {}
+
+    INSTRUMENT_COLUMNS = (
+        "isin",
+        "wkn",
+        "symbol",
+        "exchange",
+        "name",
+        "figi",
+        "currency",
+        "type",
+        "resolved_by",
+    )
+
+    def update_instrument(self, instrument_id: int, fields: dict[str, Any]) -> dict[str, Any]:
+        changes = {k: v for k, v in fields.items() if k in self.INSTRUMENT_COLUMNS}
+        if changes:
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            self.conn.execute(
+                f"UPDATE instruments SET {sets} WHERE id = ?",  # noqa: S608 - fixed names
+                (*changes.values(), instrument_id),
+            )
+        return self.instrument(instrument_id) or {}
+
+    def forget_listing(self, instrument_id: int) -> None:
+        """Drop what was kept for the listing the instrument had before its
+        identifiers were corrected."""
+        for table in ("instrument_symbols", "valuation_prices", "price_confirmations"):
+            self.conn.execute(
+                f"DELETE FROM {table} WHERE instrument_id = ?",  # noqa: S608 - fixed names
+                (instrument_id,),
+            )
+
+    def merge_instrument(self, old: int, new: int) -> dict[str, Any]:
+        """Move everything stored for ``old`` to ``new`` and delete ``old``.
+        A split or change of instrument recorded for both in one portfolio
+        stays once. Returns what was moved and removed."""
+        actions = [a for a in self.corporate_actions() if int(a["instrument_id"]) in (old, new)]
+        key = ("portfolio_id", "type", "date", "ratio_from", "ratio_to", "new_instrument_id")
+        kept = {tuple(a[k] for k in key) for a in actions if int(a["instrument_id"]) == new}
+        doubled = [
+            a
+            for a in actions
+            if int(a["instrument_id"]) == old and tuple(a[k] for k in key) in kept
+        ]
+        for a in doubled:
+            self.delete_transaction(int(a["id"]))
+        moved = [
+            r["id"]
+            for r in self._all(
+                "SELECT id FROM transactions WHERE instrument_id = ? OR new_instrument_id = ? "
+                "ORDER BY id",
+                (old, old),
+            )
+        ]
+        for column in ("instrument_id", "new_instrument_id"):
+            self.conn.execute(
+                f"UPDATE transactions SET {column} = ? WHERE {column} = ?",  # noqa: S608
+                (new, old),
+            )
+        entries = self._all("SELECT * FROM watchlist_entries WHERE instrument_id = ?", (old,))
+        for entry in entries:
+            other = self.entry_for(int(entry["watchlist_id"]), new)
+            if other is None:
+                self.conn.execute(
+                    "UPDATE watchlist_entries SET instrument_id = ? WHERE id = ?",
+                    (new, entry["id"]),
+                )
+                continue
+            fields: dict[str, Any] = {}
+            notes = [n for n in (other["note"], entry["note"]) if n]
+            if notes and len(set(notes)) == len(notes):
+                fields["note"] = "\n".join(notes)
+            if other["target_price"] is None and other["stop_price"] is None:
+                fields.update(
+                    {k: entry[k] for k in ("target_price", "stop_price", "currency", "unit")}
+                )
+            self.update_entry(int(other["id"]), fields)
+            self.delete_entry(int(entry["id"]))
+        prices = [p for p in (self.supplied_price(old), self.supplied_price(new)) if p]
+        if prices:
+            newest = max(prices, key=lambda p: str(p["price_time"]))
+            self.conn.execute(
+                "DELETE FROM supplied_prices WHERE instrument_id IN (?, ?)", (old, new)
+            )
+            self.conn.execute(
+                "INSERT INTO supplied_prices (instrument_id, price, currency, unit, source, "
+                "price_time, supplied_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new,
+                    *(newest[k] for k in ("price", "currency", "unit", "source", "price_time")),
+                    newest["supplied_at"],
+                ),
+            )
+        self.conn.execute(
+            "UPDATE OR IGNORE instrument_symbols SET instrument_id = ? WHERE instrument_id = ?",
+            (new, old),
+        )
+        self.forget_listing(old)
+        self.conn.execute("DELETE FROM instruments WHERE id = ?", (old,))
+        return {"moved": moved, "doubled": doubled}
 
     # --------------------------------------------------------- transactions
 
@@ -611,8 +733,15 @@ class Store:
         )
 
     def add_confirmation(
-        self, instrument_id: int, reference_kind: str, reference_hash: str, reason: str
+        self,
+        instrument_id: int,
+        reference_kind: str,
+        reference_hash: str,
+        reason: str,
+        factor: float,
     ) -> dict[str, Any]:
+        """``factor`` is the confirmed price over the reference value; it is
+        kept with two significant digits, so the price itself is not."""
         # Older confirmations belong to earlier reference values and have
         # expired with them (plan section 7).
         self.conn.execute(
@@ -620,8 +749,15 @@ class Store:
         )
         cur = self.conn.execute(
             "INSERT INTO price_confirmations (instrument_id, reference_kind, reference_hash, "
-            "reason, confirmed_at) VALUES (?, ?, ?, ?, ?)",
-            (instrument_id, reference_kind, reference_hash, reason, now_iso()),
+            "reason, confirmed_at, confirmed_factor) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                instrument_id,
+                reference_kind,
+                reference_hash,
+                reason,
+                now_iso(),
+                float(f"{factor:.2g}"),
+            ),
         )
         return (
             self._one("SELECT * FROM price_confirmations WHERE id = ?", (int(cur.lastrowid or 0),))

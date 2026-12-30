@@ -50,6 +50,8 @@ WRITE_TOOLS = {
     "portfolio_delete_transaction",
     "portfolio_corporate_action",
     "portfolio_confirm_price",
+    "portfolio_edit_instrument",
+    "portfolio_merge_instruments",
     "portfolio_link_cointracking",
     "price_supply",
     "watchlist_create",

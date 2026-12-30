@@ -5,7 +5,7 @@ textbook definitions) and hand-derived series."""
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -19,6 +19,7 @@ from palaia_finance.models import (
     Bar,
     CryptoHistory,
     History,
+    HistoryRequest,
     IndicatorRequest,
     Instrument,
     InstrumentRef,
@@ -197,3 +198,88 @@ async def test_a_coin_indicator_is_in_the_quote_currency():
     )
     assert out["data"]["points"][-1]["values"]["sma"] == 455.0
     assert (out["data"]["currency"], out["data"]["unit"]) == ("EUR", "EUR")
+
+
+class _Split(Adapter):
+    """A 10:1 split 12 bars before the end, the value otherwise unchanged."""
+
+    name: ClassVar[str] = "fakesplit"
+    title: ClassVar[str] = "Fake split"
+    coverage: ClassVar[Coverage] = Coverage(
+        tools=("history",), markets="test", instrument_types=("stock",), limits=""
+    )
+    terms_doc: ClassVar[str] = "docs/providers/fakesplit.md"
+    adjusted: ClassVar[bool] = True
+    asked: ClassVar[list[HistoryRequest]] = []
+    count: ClassVar[int] = 80
+
+    async def run(self, tool: str, request: Any) -> Result:
+        self.asked.append(request)
+        bars = []
+        for i in range(self.count):
+            factor = 10 if i < self.count - 12 else 1
+            bars.append(
+                Bar(
+                    time=datetime(2020, 1, 1, tzinfo=UTC) + timedelta(days=i),
+                    high=101.0 * factor,
+                    low=99.0 * factor,
+                    close=100.0 * factor,
+                    adjusted_close=100.0 if self.adjusted else None,
+                )
+            )
+        return Result(
+            data=History(
+                instrument=Instrument(symbol="EXMP"),
+                interval="1d",
+                currency="EUR",
+                unit="EUR",
+                basis="as_traded",
+                bars=bars,
+            )
+        )
+
+
+def _split_app(**attrs):
+    cls = type("_S", (_Split,), {"asked": [], **attrs})
+    return build({"SERVICES": "fakesplit"}, httpx.AsyncClient(), {"fakesplit": cls}), cls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("indicator", "params", "key", "value"),
+    [("sma", {"period": 50}, "sma", 100.0), ("rsi", {}, "rsi", 50.0), ("atr", {}, "atr", 2.0)],
+)
+async def test_indicators_are_computed_from_adjusted_prices(indicator, params, key, value):
+    app, cls = _split_app()
+    out = await app.indicators(
+        IndicatorRequest(
+            instrument=InstrumentRef(symbol="EXMP"), indicator=indicator, params=params
+        )
+    )
+    assert out["data"]["points"][-1]["values"][key] == pytest.approx(value)
+    assert out["data"]["basis"] == "adjusted" and out["warnings"] == []
+    assert cls.asked[0].basis == "split_adjusted"
+
+
+@pytest.mark.anyio
+async def test_indicators_from_prices_as_traded_carry_a_warning_with_the_jump():
+    app, _ = _split_app(adjusted=False)
+    out = await app.indicators(
+        IndicatorRequest(instrument=InstrumentRef(symbol="EXMP"), indicator="rsi")
+    )
+    assert out["data"]["basis"] == "as_traded"
+    (warning,) = out["warnings"]
+    assert warning["code"] == "price_basis" and "2020-03-09" in warning["message"]
+
+
+@pytest.mark.anyio
+async def test_a_history_without_start_or_with_many_bars_is_limited_and_says_so():
+    app, cls = _split_app(count=700)
+    request = HistoryRequest(instrument=InstrumentRef(symbol="EXMP"), end=date(2026, 12, 9))
+    out = await app.history(request)
+    assert cls.asked[0].start == date(2025, 12, 9)
+    assert [w["code"] for w in out["warnings"]] == ["default_period", "truncated"]
+    assert len(out["data"]["bars"]) == 500
+    assert out["data"]["bars"][-1]["close"] == 100.0  # the latest ones
+    whole = await app.history(request.model_copy(update={"start": date(2020, 1, 1)}), 1000)
+    assert len(whole["data"]["bars"]) == 700 and whole["warnings"] == []
