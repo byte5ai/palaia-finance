@@ -494,7 +494,9 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         """Correct a stored security, for all portfolios and watchlists: only
         the fields given change, clear empties the ones named. Missing
         details are then looked up at the active services. Its transactions
-        stay. For a new ISIN after a corporate action use
+        stay. A new ISIN or WKN drops the other identifiers and the name
+        unless they are given again, so name the symbol and exchange along
+        with it when they belong to it. For a new ISIN after a corporate action use
         portfolio_corporate_action instead."""
         return await guard(
             lambda: service.edit_instrument(
@@ -573,7 +575,7 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         source (free text) and the time of the price. It counts only while
         no active service has a price, and is flagged stale after the
         configured number of trading days. A price from before a split is
-        converted. separate_instrument as in portfolio_add_transaction. Never
+        not used: supply a new one. separate_instrument as in portfolio_add_transaction. Never
         fetch it by scraping a web page."""
         return await guard(
             lambda: service.supply_price(

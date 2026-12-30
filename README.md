@@ -51,8 +51,8 @@ How the portfolio works:
   the base currency at the ECB rate of the booking day, values at the latest.
 - An instrument is resolved once through the active services (OpenFIGI and
   the services' search) and stored, so every AI means the same security,
-  whether it is named by ISIN, WKN or symbol and exchange. When a new one only
-  resembles a stored one, your AI is told to ask you. Details that were missing
+  when it is named by ISIN, WKN or the stored symbol and exchange. When a new
+  one resembles a stored one, your AI is told to ask you. Details that were missing
   are added by later bookings, and a security no service could resolve is
   looked up again.
 - The external reference of a booking (for example a confirmation ID) is
@@ -63,7 +63,7 @@ How the portfolio works:
   close, last valuation price, last transaction price). A jump above the
   threshold is flagged and kept out of the totals until confirmed; a
   confirmation does not cover a further jump. A supplied price from before a
-  split is converted. Totals
+  split is not used; the position has no price until a new one comes. Totals
   that leave out or cannot fully count a position are marked incomplete and
   name it (no price, flagged jump, unknown cost, stale supplied price, coin
   counted twice with the CoinTracking link).

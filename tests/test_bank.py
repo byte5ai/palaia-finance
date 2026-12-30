@@ -1484,8 +1484,9 @@ async def test_a_reused_reference_does_not_hide_another_security(app, monkeypatc
     same = data["possible_duplicates"][0]["if_same_booking"]
     async with Client(create_server(app)) as client:
         await client.call_tool(same["tool"], same["arguments"])
-    data = await _synced(app, monkeypatch, transaction(isin=OTHER))
-    assert len(data["requires_classification"]) == 1
+    for wkn in (None, ISIN[5:11]):
+        data = await _synced(app, monkeypatch, transaction(isin=OTHER, wkn=wkn))
+        assert len(data["requires_classification"]) == 1
 
 
 @pytest.mark.anyio

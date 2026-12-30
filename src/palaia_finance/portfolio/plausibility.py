@@ -189,20 +189,20 @@ def check(
 
 
 def _step(factor: float) -> float:
-    return 10.0 ** (math.floor(math.log10(factor)) - 2)
+    return 10.0 ** (math.floor(math.log10(factor)) - 3)
 
 
 def coarse_factor(factor: float) -> float:
-    """Price over reference value, cut to three significant digits: near
-    enough to notice the next jump, and no copy of the price."""
+    """Price over reference value, cut to four significant digits: the
+    next jump is noticed to a tenth of a percent, and the price is not kept."""
     step = _step(factor)
-    return float(f"{math.floor(factor / step + 1e-9) * step:.3g}")
+    return float(f"{math.floor(factor / step + 1e-9) * step:.4g}")
 
 
 def _next_factor(low: float) -> float:
     """The upper end of what :func:`coarse_factor` cut to ``low``. Comparing a
     fall with it and a rise with ``low`` never lets a jump beyond the
-    threshold pass."""
+    threshold pass; a fall within a tenth of a point of it is flagged too."""
     return low + _step(low)
 
 

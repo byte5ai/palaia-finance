@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_portfolio import ALPHA, BETA, TODAY, Market, book, make, new_portfolio
+from test_portfolio import ALPHA, BETA, GAMMA, LONDON, TODAY, Market, book, make, new_portfolio
 
 from palaia_finance.adapters.openfigi import OpenFigi
 from palaia_finance.portfolio import service as service_module
@@ -95,8 +95,13 @@ async def test_isin_wkn_and_listing_name_one_position(tmp_path, first, second):
     service, _, _ = with_figi(tmp_path)
     pid = await new_portfolio(service)
     assert (await buy(service, pid, **NAMES[first]))["error"] is None
-    assert (await buy(service, pid, **NAMES[second]))["error"] is None
-    sold = await buy(service, pid, 15, "sell", 6, **NAMES["symbol"])
+    out = await buy(service, pid, **NAMES[second])
+    if "symbol" in (first, second) and out["error"]:
+        # Only ISIN and WKN decide; the owner's answer is kept with it.
+        assert "instrument 1 (" in out["error"]
+        out = await buy(service, pid, instrument_id=1, **NAMES[second])
+    assert out["error"] is None
+    sold = await buy(service, pid, 15, "sell", 6, **NAMES[second])
     assert sold["error"] is None
     (row,) = service.store.instruments()
     if "isin" in (first, second):
@@ -107,16 +112,16 @@ async def test_isin_wkn_and_listing_name_one_position(tmp_path, first, second):
 
 
 @pytest.mark.anyio
-async def test_a_wkn_without_isin_in_common_is_matched_by_its_figi(tmp_path):
+async def test_a_wkn_that_resembles_a_foreign_isin_is_asked_about_once(tmp_path):
     """A foreign ISIN holds no WKN: only the resolved listing connects them."""
     service, figi, _ = with_figi(tmp_path)
     foreign = isin("US000000011")
     figi.answers = {foreign: "isin_sap.json", "850000": "wkn_sap.json"}
     pid = await new_portfolio(service)
     await buy(service, pid, isin=foreign)
-    out = await buy(service, pid, wkn="850000")
-    assert out["error"] is None
-    assert any(w["code"] == "matched" for w in out["warnings"])
+    assert "instrument 1 (" in (await buy(service, pid, wkn="850000"))["error"]
+    assert (await buy(service, pid, instrument_id=1, wkn="850000"))["error"] is None
+    assert (await buy(service, pid, wkn="850000"))["error"] is None
     (row,) = service.store.instruments()
     assert (row["isin"], row["wkn"]) == (foreign, "850000")
 
@@ -330,12 +335,12 @@ async def test_different_securities_are_not_merged(tmp_path):
 @pytest.mark.parametrize(
     ("split", "price", "value"),
     [
-        (date(2026, 12, 9), 120.0, 12_000.0),  # after the price: converted
+        (date(2026, 12, 9), None, None),  # after the price: per old unit, not used
         (date(2026, 12, 1), 1200.0, 120_000.0),  # before the price: as supplied
         (date(2026, 12, 8), None, None),  # the price's own day: unknown, not used
     ],
 )
-async def test_a_supplied_price_is_converted_for_a_later_split(tmp_path, split, price, value):
+async def test_a_supplied_price_from_before_a_split_is_not_used(tmp_path, split, price, value):
     service, _ = make(tmp_path)
     inst = InstrumentInput(isin=ALPHA)
     for name in ("One", "Two"):
@@ -362,7 +367,6 @@ async def test_a_supplied_price_is_converted_for_a_later_split(tmp_path, split, 
             assert "unpriced" in pos["flags"]
         else:
             assert pos["price"]["value"] == price
-            assert ("converted_for_split" in pos["price"]) is (price == 120.0)
     if price is None:
         assert any(w["code"] == "price_before_split" for w in listed["warnings"])
 
@@ -466,39 +470,31 @@ def held(service, pid) -> dict[int, float]:
 
 
 @pytest.mark.anyio
-async def test_a_kept_ticker_names_the_security_after_the_corporate_action(tmp_path):
-    service, market = make(tmp_path)
-    pid = await new_portfolio(service)
-    for ident in (ALPHA, BETA):
-        market.search = [listing("EXA", name="Example AG", isin=ident)]
-        if ident == ALPHA:
-            await buy(service, pid, isin=ALPHA, symbol="EXA", exchange="XETR")
-        else:
-            changed = await service.corporate_action(
-                pid,
-                InstrumentInput(isin=ALPHA),
-                date(2026, 2, 1),
-                1,
-                1,
-                InstrumentInput(isin=BETA, symbol="EXA", exchange="XETR"),
-            )
-            assert changed["error"] is None
+async def test_a_ticker_kept_through_a_corporate_action_is_asked_about(tmp_path):
+    """Which of the two is meant depends on the booking's date."""
+    service, _ = make(tmp_path)
     ticker = {"symbol": "EXA", "exchange": "XETR"}
-    for kind, qty in (("sell", 4), ("buy", 3)):
-        out = await service.add_transaction(
-            TransactionInput(
-                portfolio_id=pid,
-                instrument=InstrumentInput(**ticker),
-                type=kind,
-                date=date(2026, 3, 1),
-                quantity=qty,
-                price=100.0,
-                currency="EUR",
-            )
-        )
-        assert out["error"] is None
-    beta = service.store.find_instrument(isin=BETA)["id"]
-    assert held(service, pid) == {beta: 9}
+    pids = [await new_portfolio(service, n) for n in ("A", "B")]
+    for pid in pids:
+        await buy(service, pid, instrument_id=1 if pid > 1 else None, **ticker)
+    new = InstrumentInput(isin=BETA, **ticker)
+    out = await service.corporate_action(
+        pids[0], InstrumentInput(**ticker), date(2026, 2, 1), 1, 2, new
+    )
+    assert out["error"] is None
+    # Neither a sale nor the other portfolio's change picks one by itself.
+    asked = await buy(service, pids[0], 5, "sell", 10, **ticker)
+    assert "instrument 1 (" in asked["error"] and "2 (" in asked["error"]
+    out = await service.corporate_action(
+        pids[1], InstrumentInput(**ticker), date(2026, 2, 1), 1, 2, new
+    )
+    assert "instrument 1 (" in out["error"]
+    out = await service.corporate_action(
+        pids[1], InstrumentInput(instrument_id=1), date(2026, 2, 1), 1, 2, new
+    )
+    assert out["error"] is None and held(service, pids[1]) == {2: 20}
+    assert (await buy(service, pids[0], 5, "sell", 10, instrument_id=1))["error"] is None
+    assert held(service, pids[0]) == {2: 10}
 
 
 @pytest.mark.anyio
@@ -541,6 +537,8 @@ async def test_an_isin_against_the_stored_wkn_is_refused(tmp_path):
     service.store.add_instrument(kind="security", wkn="EXMPA0", symbol="EXA", type="other")
     out = await buy(service, pid, instrument_id=1, isin=BETA)
     assert "portfolio_edit_instrument" in out["error"]
+    out = await buy(service, pid, instrument_id=1, isin=BETA, wkn="EXMPA0")
+    assert "contains the WKN" in out["error"]
     assert service.store.instrument(1)["isin"] is None
 
 
@@ -610,6 +608,72 @@ async def test_merging_keeps_target_and_stop(tmp_path):
     assert (entry["target_price"], entry["stop_price"]) == (150.0, 70.0)
 
 
+@pytest.mark.anyio
+async def test_merging_does_not_choose_between_two_levels(tmp_path):
+    service, _ = await _twice(tmp_path)
+    watch = WatchlistService(service)
+    await watch.create(WatchlistInput(name="W"))
+    for inst, cur, level in ((1, "EUR", {"target_price": 150.0}), (2, "USD", {"stop_price": 7.5})):
+        await watch.add(
+            EntryInput(
+                watchlist_id=1,
+                instrument=InstrumentInput(instrument_id=inst),
+                currency=cur,
+                **level,
+            )
+        )
+    assert "watchlist_edit" in (await service.merge_instruments(2, 1))["error"]
+    assert len(service.store.entries_of(1)) == len(service.store.instruments()) == 2
+
+
+@pytest.mark.anyio
+async def test_a_new_identifier_drops_the_former_listing_unless_named(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    await buy(service, pid, symbol="AAA", exchange="XETR")
+    service.store.put_supplied_price(1, 110.0, "EUR", "EUR", "bank", "2026-12-08T10:00:00+00:00")
+    # The other exchange's namesake is another company.
+    market.search = [listing("AAA", "XFRA", name="Beta", isin=BETA)]
+    assert (await service.edit_instrument(1, {"exchange": "XFRA"}))["error"] is None
+    row = service.store.instrument(1)
+    assert (row["isin"], row["name"]) == (BETA, "Beta")
+    assert service.store.supplied_price(1) is None
+
+    market.search = []
+    await buy(service, pid, symbol="CCC", exchange="XETR")
+    await service.edit_instrument(2, {"isin": GAMMA, "symbol": "CCC", "exchange": "XETR"})
+    assert service.store.instrument(2)["symbol"] == "CCC"
+    await buy(service, pid, symbol="DDD", exchange="XETR")
+    await service.edit_instrument(3, {"isin": LONDON})
+    assert service.store.instrument(3)["symbol"] is None
+
+
+@pytest.mark.anyio
+async def test_a_wkn_alone_is_corrected_through_the_search(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    market.search = [listing("ABC", name="Alpha")]
+    await buy(service, pid, wkn="EXMPA0")
+    market.search = [listing("ABC", name="Beta")]
+    assert (await service.edit_instrument(1, {"wkn": "EXMPB0"}))["error"] is None
+    row = service.store.instrument(1)
+    assert (row["wkn"], row["symbol"], row["name"]) == ("EXMPB0", "ABC", "Beta")
+    market.search = []
+    assert "name one too" in (await service.edit_instrument(1, {"wkn": "EXMPC0"}))["error"]
+    assert service.store.instrument(1) == row
+
+
+@pytest.mark.anyio
+async def test_a_listing_the_service_names_for_another_exchange_is_asked_about(tmp_path):
+    service, market = make(tmp_path)
+    pid = await new_portfolio(service)
+    foreign = isin("US000000011")
+    market.search = [{"symbol": "ABC", "name": "Alpha", "isin": foreign, "figi": "BBG000EXMPA1"}]
+    await buy(service, pid, isin=foreign)
+    market.search = [{"symbol": "ABC", "name": "Alpha", "figi": "BBG000EXMPA1"}]
+    assert "instrument 1 (" in (await buy(service, pid, symbol="ABC", exchange="XFRA"))["error"]
+
+
 async def _split(service, pid, inst, ratio=(1, 2), ref=None, day=1) -> None:
     out = await service.corporate_action(
         pid, InstrumentInput(instrument_id=inst), date(2026, 2, day), *ratio
@@ -658,20 +722,19 @@ async def _supply(service, price: float, stamp: datetime) -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("days", [(9,), (8, 9)])
-async def test_each_portfolio_is_valued_by_its_own_splits(tmp_path, days):
-    """Recorded in one of two portfolios, or a day apart in both."""
+async def test_a_split_in_one_portfolio_ends_the_old_price_everywhere(tmp_path):
     service, _ = make(tmp_path)
     for name in ("A", "B"):
         await buy(service, await new_portfolio(service, name), isin=ALPHA)
     await _supply(service, 100.0, datetime(2026, 12, 7, 12, tzinfo=UTC))
-    for pid, day in enumerate(days, 1):
-        await service.corporate_action(pid, InstrumentInput(isin=ALPHA), date(2026, 12, day), 1, 10)
+    await service.corporate_action(1, InstrumentInput(isin=ALPHA), date(2026, 12, 8), 4, 5)
     listed = await service.portfolio_list()
-    values = [p["positions"][0]["value"] for p in listed["data"]["portfolios"]]
-    assert values == [1000.0, 1000.0]
-    told = any(w["code"] == "split_not_everywhere" for w in listed["warnings"])
-    assert told is (len(days) == 1)
+    for portfolio in listed["data"]["portfolios"]:
+        assert portfolio["positions"][0]["value"] is None
+        assert portfolio["totals"]["complete"] is False
+    await _supply(service, 80.0, datetime(2026, 12, 9, 12, tzinfo=UTC))
+    listed = await service.portfolio_list(1)
+    assert listed["data"]["portfolios"][0]["positions"][0]["value"] == 1000.0
 
 
 @pytest.mark.anyio
@@ -691,7 +754,9 @@ async def test_a_price_of_german_midnight_belongs_to_the_new_day(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("confirmed", "then"), [(100.0, 10.0), (17.6, 26.8), (17.6, 8.7)])
+@pytest.mark.parametrize(
+    ("confirmed", "then"), [(100.0, 10.0), (17.6, 26.8), (17.6, 8.7), (100.0, 49.8)]
+)
 async def test_a_jump_from_the_confirmed_price_is_flagged(tmp_path, confirmed, then):
     service, market = make(tmp_path)
     market.crypto_storable = False
@@ -708,6 +773,8 @@ async def test_a_jump_from_the_confirmed_price_is_flagged(tmp_path, confirmed, t
         return listed["data"]["portfolios"][0]["positions"][0]["plausibility"]["status"]
 
     assert await status() == "confirmed"
+    market.crypto["XMP"] = confirmed * 0.502
+    assert await status() != "flagged"
     market.crypto["XMP"] = then
     assert await status() == "flagged"
 
@@ -737,6 +804,47 @@ async def test_a_final_booking_replaces_the_later_dated_provisional_one(tmp_path
     )
     assert [r["status"] for r in out["data"]["results"]] == ["booked", "replaced_provisional"]
     assert held(service, pid) == {1: 10}
+
+
+@pytest.mark.anyio
+async def test_only_the_same_security_is_brought_forward_in_a_batch(tmp_path):
+    service, _ = make(tmp_path)
+    pid = await new_portfolio(service)
+    await buy(service, pid, isin=ALPHA, day=2)
+    await buy(service, pid, 1, coin="XMP", day=2)
+    coin = service.store.find_instrument(coin="XMP")["id"]
+
+    def item(kind: str, day: int, inst: dict[str, Any], **kw: Any) -> TransactionInput:
+        return TransactionInput(
+            portfolio_id=pid,
+            instrument=InstrumentInput(**inst),
+            type=kind,
+            date=date(2026, 1, day),
+            quantity=10,
+            price=10.0,
+            currency="EUR",
+            **kw,
+        )
+
+    other = {"symbol": "BBB", "exchange": "XETR"}
+    out = await service.add_transactions(
+        pid,
+        [
+            item("buy", 6, other),
+            item("sell", 7, other, provisional=True),
+            item("sell", 5, {"isin": ALPHA}, external_ref="R1"),
+            item("buy", 7, {"instrument_id": coin}, provisional=True),
+            item("buy", 6, {"coin": "XMP"}, external_ref="R2"),
+        ],
+    )
+    assert [r["status"] for r in out["data"]["results"]] == [
+        "booked",
+        "booked",
+        "booked",
+        "booked",
+        "replaced_provisional",
+    ]
+    assert held(service, pid) == {coin: 11}
 
 
 @pytest.mark.anyio

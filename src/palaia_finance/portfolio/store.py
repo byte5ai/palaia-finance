@@ -202,7 +202,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     """,
     # 7: how far a confirmed price lay from its reference (price / reference,
-    # three significant digits, so no service's price is kept). Empty for older
+    # four significant digits, so no service's price is kept). Empty for older
     # confirmations: what they confirmed is unknown, so they no longer count.
     """
     ALTER TABLE price_confirmations ADD COLUMN confirmed_factor REAL;
@@ -227,9 +227,8 @@ def contradict(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Whether two securities' identifiers say that they are different."""
     if a.get("isin") and b.get("isin"):
         return a["isin"] != b["isin"]
-    wkn_a = a.get("wkn") or wkn_of(a.get("isin"))
-    wkn_b = b.get("wkn") or wkn_of(b.get("isin"))
-    return bool(wkn_a and wkn_b and wkn_a != wkn_b)
+    known = [{x.get("wkn"), wkn_of(x.get("isin"))} - {None, ""} for x in (a, b)]
+    return bool(known[0] and known[1]) and len(known[0] | known[1]) > 1
 
 
 def exact_now() -> str:
@@ -594,18 +593,19 @@ class Store:
             notes = list(dict.fromkeys(notes))
             levels = ("target_price", "stop_price")
             money = ("currency", "unit")
-            empty = all(other[k] is None for k in levels)
-            for level in levels:
-                if entry[level] is None:
-                    continue
-                same_money = all(entry[k] == other[k] for k in money)
-                if empty or (same_money and other[level] is None):
-                    fields.update({k: entry[k] for k in (level, *money)})
-                elif not same_money or entry[level] != other[level]:
-                    notes.append(
-                        f"{level.replace('_', ' ')} of the merged entry: "
-                        f"{entry[level]:g} {entry['unit']}"
+            theirs, ours = ({k: e[k] for k in levels if e[k] is not None} for e in (entry, other))
+            if theirs and ours:
+                if any(entry[k] != other[k] for k in money) or any(
+                    theirs[k] != ours[k] for k in theirs.keys() & ours.keys()
+                ):
+                    raise StoreError(
+                        f"Watchlist {entry['watchlist_id']} has both, with different target or "
+                        "stop prices or currencies. Set the ones to keep on one entry and remove "
+                        "the other with watchlist_edit and watchlist_remove, then join them. "
+                        "Nothing was changed."
                     )
+            if theirs:
+                fields.update(theirs, **{k: entry[k] for k in money})
             fields["note"] = "\n".join(notes) or None
             self.update_entry(int(other["id"]), fields)
             self.delete_entry(int(entry["id"]))

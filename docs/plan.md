@@ -386,22 +386,25 @@ reading where there was a choice:
   ISIN, symbol and exchange do. Quotes go by ISIN, so every service picks its
   own listing; an instrument named only by WKN takes the listing of the
   service that resolved it. A WKN no active service resolves is refused.
-  Since 0.2.1 a security named in another way is found before a new one is
-  stored: a German ISIN contains the WKN; otherwise the FIGI, or symbol and
-  exchange, of the listings a search returns are compared with the stored
-  ones. Two different ISINs or WKNs are always two securities. A mere
-  resemblance (a symbol without exchange, the same name) books nothing and
-  asks; `separate_instrument` answers that it is another one. A symbol kept
-  through a corporate action names the new security, and a search result on
-  another exchange than the one named is not used. Later bookings
+  Since 0.2.1 only the same ISIN or WKN (a German ISIN contains the WKN), or
+  exactly the stored symbol and exchange, names a stored security by itself.
+  Any resemblance of a new one (the same FIGI, listing, symbol without
+  exchange or name in the search result) books nothing and asks;
+  `instrument_id` with the same identifiers answers that it is the stored one
+  and keeps them, `separate_instrument` that it is another one. A symbol kept
+  through a corporate action is asked about too, because it names the old and
+  the new security. Two different ISINs or WKNs are always two securities. A
+  search result on another exchange than the one named is not used. Later bookings
   add missing details; a symbol without exchange is added only to a US ISIN,
   because services take it for a US symbol. A security no service resolved is
   looked up again, after a minute when a limit or an outage was the reason,
   else after a day; not one known by a symbol alone, which can name several
-  companies. `portfolio_edit_instrument` corrects a stored security; when it
-  becomes another one, the former listing and supplied price are dropped.
+  companies. `portfolio_edit_instrument` corrects a stored security; a new
+  ISIN or WKN drops the other identifiers that are not named again, and with
+  another security its name, listing and supplied price.
   `portfolio_merge_instruments` joins two entries of one, counts a split
-  recorded for both once, and refuses when the quantity held would change.
+  recorded for both once, and refuses when the quantity held would change or
+  one watchlist has different target or stop prices for the two.
 - **Cost and result:** a buy's or priced delivery's cost includes its fees
   and taxes; a sale's result is the proceeds less the sale's fees, shared by
   quantity across the closed lots, less their cost. Taxes on a sale are
@@ -421,11 +424,11 @@ reading where there was a choice:
 - **Supplied prices:** one per instrument, the newest; an older one is
   refused. Trading days are Monday to Friday; exchange holidays are not
   known and count. A supplied price is stale when more than the set number
-  of trading days lie between its day and today. One from before a split is
-  divided by the split's ratio; one from the split's own day that was supplied
-  before the split was recorded is not used, because it is unknown on which
-  side it stands. Each portfolio goes by the splits recorded in it, and a
-  warning says when they differ. The price's day is the German one.
+  of trading days lie between its day and today. One from before a split that
+  is recorded in any portfolio is not used: the security has no price until a
+  new one is supplied. The same holds for one from the split's own day that
+  was supplied before the split was recorded. It is not converted, because
+  portfolios can record a split differently. The price's day is the German one.
 - **Plausibility:** default threshold 50 %, warrants and certificates
   150 %. A reference counts only in the price's currency (minor units
   converted). Only security quotes carry a previous close. The last
@@ -435,7 +438,7 @@ reading where there was a choice:
   everything stored before it was recorded or before its date, and every
   transaction booked before it. A confirmation is bound to a hash of the
   reference value it confirmed; a new confirmation replaces the old one. It
-  keeps the confirmed price as a multiple of the reference value with three
+  keeps the confirmed price as a multiple of the reference value with four
   significant digits (never the price, which some services forbid storing) and
   covers prices within the threshold around it; a fall back to the reference
   value beyond that is flagged too.
