@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -201,7 +202,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     """,
     # 7: how far a confirmed price lay from its reference (price / reference,
-    # two significant digits, so no service's price is kept). Empty for older
+    # three significant digits, so no service's price is kept). Empty for older
     # confirmations: what they confirmed is unknown, so they no longer count.
     """
     ALTER TABLE price_confirmations ADD COLUMN confirmed_factor REAL;
@@ -220,6 +221,20 @@ class NotStorable(StoreError):
 def wkn_of(isin: str | None) -> str | None:
     """The WKN inside a German ISIN (DE, three zeros, WKN, check digit)."""
     return isin[5:11] if isin and len(isin) == 12 and isin.startswith("DE000") else None
+
+
+def contradict(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two securities' identifiers say that they are different."""
+    if a.get("isin") and b.get("isin"):
+        return a["isin"] != b["isin"]
+    wkn_a = a.get("wkn") or wkn_of(a.get("isin"))
+    wkn_b = b.get("wkn") or wkn_of(b.get("isin"))
+    return bool(wkn_a and wkn_b and wkn_a != wkn_b)
+
+
+def exact_now() -> str:
+    """With microseconds, where the order within a second matters."""
+    return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
 def now_iso() -> str:
@@ -446,20 +461,29 @@ class Store:
                 )
             return hit
         if wkn:
+            # The entry stored with this WKN first: an older database can hold
+            # the security a second time under its ISIN.
             hit = self._one(
                 "SELECT * FROM instruments WHERE wkn = ? OR substr(isin, 1, 11) = 'DE000' || ? "
-                "ORDER BY isin IS NULL, id",
-                (wkn, wkn),
+                "ORDER BY wkn IS NOT ?, id",
+                (wkn, wkn, wkn),
             )
             if hit is not None:
                 return hit
-        if symbol:
-            return self._one(
-                "SELECT * FROM instruments WHERE kind = 'security' AND symbol = ? "
-                "AND COALESCE(exchange, '') = ? ORDER BY id",
-                (symbol, exchange or ""),
-            )
-        return None
+        rows = self.listed_as(symbol, exchange, wkn=wkn) if symbol else []
+        return rows[0] if rows else None
+
+    def listed_as(
+        self, symbol: str, exchange: str | None, *, wkn: str | None = None
+    ) -> list[dict[str, Any]]:
+        """The securities stored with exactly this symbol and exchange (or
+        without one), except those known to have another WKN."""
+        rows = self._all(
+            "SELECT * FROM instruments WHERE kind = 'security' AND symbol = ? "
+            "AND COALESCE(exchange, '') = ? ORDER BY id",
+            (symbol, exchange or ""),
+        )
+        return [r for r in rows if not contradict(r, {"wkn": wkn})]
 
     def add_instrument(self, **fields: Any) -> dict[str, Any]:
         columns = (
@@ -507,10 +531,11 @@ class Store:
             )
         return self.instrument(instrument_id) or {}
 
-    def forget_listing(self, instrument_id: int) -> None:
+    def forget_listing(self, instrument_id: int, *, supplied: bool = False) -> None:
         """Drop what was kept for the listing the instrument had before its
-        identifiers were corrected."""
-        for table in ("instrument_symbols", "valuation_prices", "price_confirmations"):
+        identifiers were corrected; ``supplied``: also its supplied price."""
+        tables = ("instrument_symbols", "valuation_prices", "price_confirmations")
+        for table in (*tables, *(("supplied_prices",) if supplied else ())):
             self.conn.execute(
                 f"DELETE FROM {table} WHERE instrument_id = ?",  # noqa: S608 - fixed names
                 (instrument_id,),
@@ -518,18 +543,30 @@ class Store:
 
     def merge_instrument(self, old: int, new: int) -> dict[str, Any]:
         """Move everything stored for ``old`` to ``new`` and delete ``old``.
-        A split or change of instrument recorded for both in one portfolio
-        stays once. Returns what was moved and removed."""
-        actions = [a for a in self.corporate_actions() if int(a["instrument_id"]) in (old, new)]
-        key = ("portfolio_id", "type", "date", "ratio_from", "ratio_to", "new_instrument_id")
-        kept = {tuple(a[k] for k in key) for a in actions if int(a["instrument_id"]) == new}
-        doubled = [
-            a
-            for a in actions
-            if int(a["instrument_id"]) == old and tuple(a[k] for k in key) in kept
-        ]
-        for a in doubled:
-            self.delete_transaction(int(a["id"]))
+        A split recorded for both in one portfolio counts once. Returns what
+        was moved and which splits were removed or made neutral."""
+        splits = [a for a in self.corporate_actions() if a["type"] == "split"]
+
+        def key(a: dict[str, Any]) -> tuple[Any, ...]:
+            ratio = float(a["ratio_to"]) / float(a["ratio_from"])
+            return a["portfolio_id"], a["date"], f"{ratio:.12g}"
+
+        kept = Counter(key(a) for a in splits if int(a["instrument_id"]) == new)
+        doubled = []
+        for a in splits:
+            if int(a["instrument_id"]) != old or not kept[key(a)]:
+                continue
+            kept[key(a)] -= 1
+            doubled.append(a)
+            if a["external_ref"] is None and a["note"] is None:
+                self.delete_transaction(int(a["id"]))
+                continue
+            # Stays with its reference, so importing it again books nothing.
+            note = f"Recorded twice before merging: {a['ratio_from']:g} to {a['ratio_to']:g}."
+            self.update_transaction(
+                int(a["id"]),
+                {"ratio_from": 1, "ratio_to": 1, "note": f"{a['note'] or ''}\n{note}".strip()},
+            )
         moved = [
             r["id"]
             for r in self._all(
@@ -554,12 +591,22 @@ class Store:
                 continue
             fields: dict[str, Any] = {}
             notes = [n for n in (other["note"], entry["note"]) if n]
-            if notes and len(set(notes)) == len(notes):
-                fields["note"] = "\n".join(notes)
-            if other["target_price"] is None and other["stop_price"] is None:
-                fields.update(
-                    {k: entry[k] for k in ("target_price", "stop_price", "currency", "unit")}
-                )
+            notes = list(dict.fromkeys(notes))
+            levels = ("target_price", "stop_price")
+            money = ("currency", "unit")
+            empty = all(other[k] is None for k in levels)
+            for level in levels:
+                if entry[level] is None:
+                    continue
+                same_money = all(entry[k] == other[k] for k in money)
+                if empty or (same_money and other[level] is None):
+                    fields.update({k: entry[k] for k in (level, *money)})
+                elif not same_money or entry[level] != other[level]:
+                    notes.append(
+                        f"{level.replace('_', ' ')} of the merged entry: "
+                        f"{entry[level]:g} {entry['unit']}"
+                    )
+            fields["note"] = "\n".join(notes) or None
             self.update_entry(int(other["id"]), fields)
             self.delete_entry(int(entry["id"]))
         prices = [p for p in (self.supplied_price(old), self.supplied_price(new)) if p]
@@ -638,7 +685,7 @@ class Store:
         cur = self.conn.execute(
             f"INSERT INTO transactions ({', '.join(self.TX_COLUMNS)}, created_at, updated_at) "  # noqa: S608
             f"VALUES ({', '.join('?' for _ in self.TX_COLUMNS)}, ?, ?)",
-            (*values, stamp, stamp),
+            (*values, exact_now(), stamp),
         )
         return self.transaction_row(int(cur.lastrowid or 0)) or {}
 
@@ -691,7 +738,7 @@ class Store:
             "ON CONFLICT(instrument_id) DO UPDATE SET price = excluded.price, "
             "currency = excluded.currency, unit = excluded.unit, source = excluded.source, "
             "price_time = excluded.price_time, supplied_at = excluded.supplied_at",
-            (instrument_id, price, currency, unit, source, price_time, now_iso()),
+            (instrument_id, price, currency, unit, source, price_time, exact_now()),
         )
         return self.supplied_price(instrument_id) or {}
 
@@ -740,8 +787,8 @@ class Store:
         reason: str,
         factor: float,
     ) -> dict[str, Any]:
-        """``factor`` is the confirmed price over the reference value; it is
-        kept with two significant digits, so the price itself is not."""
+        """``factor``: the confirmed price over the reference value, made
+        coarse by the caller, so the price itself is not kept."""
         # Older confirmations belong to earlier reference values and have
         # expired with them (plan section 7).
         self.conn.execute(
@@ -756,7 +803,7 @@ class Store:
                 reference_hash,
                 reason,
                 now_iso(),
-                float(f"{factor:.2g}"),
+                factor,
             ),
         )
         return (

@@ -283,3 +283,37 @@ async def test_a_history_without_start_or_with_many_bars_is_limited_and_says_so(
     assert out["data"]["bars"][-1]["close"] == 100.0  # the latest ones
     whole = await app.history(request.model_copy(update={"start": date(2020, 1, 1)}), 1000)
     assert len(whole["data"]["bars"]) == 700 and whole["warnings"] == []
+
+
+@pytest.mark.anyio
+async def test_a_gap_in_early_adjusted_closes_leaves_the_rest_adjusted():
+    class Gap(_Split):
+        async def run(self, tool: str, request: Any) -> Result:
+            result = await super().run(tool, request)
+            result.data.bars[0].adjusted_close = None
+            return result
+
+    app = build({"SERVICES": "fakesplit"}, httpx.AsyncClient(), {"fakesplit": Gap})
+    out = await app.indicators(
+        IndicatorRequest(
+            instrument=InstrumentRef(symbol="EXMP"), indicator="sma", params={"period": 50}
+        )
+    )
+    assert out["data"]["points"][-1]["values"]["sma"] == pytest.approx(100.0)
+    assert out["data"]["basis"] == "adjusted"
+    assert [w["code"] for w in out["warnings"]] == ["row_dropped"]
+
+
+@pytest.mark.anyio
+async def test_the_latest_bars_are_kept_from_a_descending_answer():
+    class Descending(_Split):
+        async def run(self, tool: str, request: Any) -> Result:
+            result = await super().run(tool, request)
+            result.data.bars.reverse()
+            return result
+
+    app = build({"SERVICES": "fakesplit"}, httpx.AsyncClient(), {"fakesplit": Descending})
+    out = await app.history(
+        HistoryRequest(instrument=InstrumentRef(symbol="EXMP"), start=date(2020, 1, 1)), 1
+    )
+    assert out["data"]["bars"][0]["time"].startswith("2020-03-20")

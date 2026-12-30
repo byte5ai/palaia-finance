@@ -524,7 +524,8 @@ def register_portfolio_tools(server: MCPServer, service: PortfolioService) -> No
         booked by ISIN and one by WKN: the transactions, watchlist entries and
         supplied price of from_instrument_id move to into_instrument_id, and
         from_instrument_id is deleted. This cannot be undone: ask the owner
-        first. Refused when the ISINs or WKNs differ."""
+        first. A split recorded for both counts once. Refused when the ISINs
+        or WKNs differ, or when the quantity held would change."""
         return await guard(
             lambda: service.merge_instruments(from_instrument_id, into_instrument_id)
         )

@@ -21,7 +21,8 @@ from ..adapters.openfigi import isin_valid
 from ..envelope import Envelope, Metadata, Warning_
 from ..portfolio import fifo
 from ..portfolio.models import InstrumentInput, SuppliedPriceInput, TransactionInput
-from ..portfolio.service import PortfolioService, contradict, instrument_label
+from ..portfolio.service import PortfolioService, instrument_label
+from ..portfolio.store import contradict
 from ..settings import Settings
 from .bridge import APPROVAL_TTL, MAX_PENDING, Bridge, BridgeError, approval_wait
 from .config import (
@@ -115,6 +116,14 @@ def _codes(values: Any, pattern: str) -> list[str]:
     if not isinstance(values, list):
         return []
     return sorted({v for v in values if isinstance(v, str) and re.fullmatch(pattern, v)})
+
+
+def _instrument(row: dict) -> InstrumentInput:
+    """The security a bank row names; its WKN too, when it is one and fits."""
+    wkn = row["wkn"] if WKN.match(row["wkn"] or "") else None
+    if contradict({"isin": row["isin"]}, {"wkn": wkn}):
+        wkn = None
+    return InstrumentInput(isin=row["isin"], wkn=wkn)
 
 
 class BankService:
@@ -543,10 +552,7 @@ class BankService:
                     continue
                 try:
                     price_input = SuppliedPriceInput(
-                        instrument=InstrumentInput(
-                            isin=row["isin"],
-                            wkn=row["wkn"] if WKN.match(row["wkn"] or "") else None,
-                        ),
+                        instrument=_instrument(row),
                         price=row["price"],
                         currency=row["currency"],
                         source=f"bank:{pending.connection.id} ({pending.connection.label})",
@@ -593,10 +599,10 @@ class BankService:
         return f"fints:{digest}"
 
     def _same_booking(self, booked: dict, row: dict) -> bool:
-        isin = (self.portfolio.store.instrument(booked["instrument_id"]) or {}).get("isin")
+        inst = self.portfolio.store.instrument(booked["instrument_id"]) or {}
         return (
-            # Without an ISIN the reference the owner gave it decides.
-            isin in (None, row["isin"])
+            # Without ISIN and WKN the reference the owner gave it decides.
+            not contradict(inst, row)
             and booked["type"] == row["type"]
             and str(booked["date"]) == row["date"]
             and math.isclose(booked["quantity"], row["quantity"], rel_tol=1e-10, abs_tol=1e-10)
@@ -619,7 +625,8 @@ class BankService:
     def _duplicates(self, portfolio_id: int, bookings: list[dict]) -> dict[int, dict]:
         """Per proposal, the transaction that may be the same booking entered
         by hand: same security, type and quantity on a nearby date. Each
-        transaction stands for one bank row at most, the one closest in time."""
+        transaction stands for one bank row at most: as many rows as possible
+        find one, the closest in time first."""
         store = self.portfolio.store
         window = self.portfolio.settings.provisional_match_days
         own = [
@@ -630,7 +637,7 @@ class BankService:
             and t["quantity"] is not None
             and not str(t["external_ref"] or "").startswith("fints:")
         ]
-        pairs = []
+        options: list[tuple[tuple[bool, int], int, int]] = []
         for index, booking in enumerate(bookings):
             args = booking["arguments"]
             for t, inst in own:
@@ -643,14 +650,35 @@ class BankService:
                     and not contradict(inst, args)
                 ):
                     # A security stored without ISIN may be this one; a sure match goes first.
-                    pairs.append((inst.get("isin") is None, days, index, t["id"], t))
-        found: dict[int, dict] = {}
-        taken: set[int] = set()
-        for _, _, index, tx_id, t in sorted(pairs, key=lambda p: p[:4]):
-            if index not in found and tx_id not in taken:
-                found[index] = t
-                taken.add(tx_id)
-        return found
+                    options.append(((inst.get("isin") is None, days), index, int(t["id"])))
+        choices: dict[int, list[int]] = {}
+        for _, index, tx_id in sorted(options):
+            choices.setdefault(index, []).append(tx_id)
+        taken: dict[int, int] = {}
+        for start in dict.fromkeys(index for _, index, _ in sorted(options)):
+            # Bipartite matching: move earlier rows to another candidate when
+            # that frees one for this row.
+            came: dict[int, int] = {}
+            queue, free = [start], None
+            while queue and free is None:
+                index = queue.pop(0)
+                for tx_id in choices[index]:
+                    if tx_id in came:
+                        continue
+                    came[tx_id] = index
+                    if tx_id not in taken:
+                        free = tx_id
+                        break
+                    queue.append(taken[tx_id])
+            while free is not None:
+                index = came[free]
+                previous = next((t for t, i in taken.items() if i == index), None)
+                taken[free] = index
+                if previous is not None:
+                    del taken[previous]
+                free = previous
+        rows = {int(t["id"]): t for t, _ in own}
+        return {index: rows[tx_id] for tx_id, index in sorted(taken.items(), key=lambda x: x[1])}
 
     async def proposals(self, bank_id: str, account_id: str, portfolio_id: int) -> dict:
         self._begin("sync_proposals")
@@ -767,7 +795,7 @@ class BankService:
                 try:
                     inp = TransactionInput(
                         portfolio_id=portfolio_id,
-                        instrument=InstrumentInput(isin=row["isin"]),
+                        instrument=_instrument(row),
                         type=row["type"],
                         date=row["date"],
                         quantity=row["quantity"],
@@ -782,6 +810,8 @@ class BankService:
                 booking = inp.model_dump(mode="json")
                 instrument = booking.pop("instrument")
                 booking.update({"isin": instrument["isin"]})
+                if instrument["wkn"]:
+                    booking["wkn"] = instrument["wkn"]
                 bookings.append(
                     {
                         "tool": "portfolio_add_transaction",

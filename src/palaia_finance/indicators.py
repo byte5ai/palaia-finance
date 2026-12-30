@@ -255,21 +255,23 @@ def compute(
     ]
 
 
-def adjust(bars: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    """The bars on their adjusted closes, open, high and low scaled alike;
-    None when a bar has no usable adjusted close."""
-    out = []
-    for bar in bars:
+def adjust(bars: list[dict[str, Any]], need: int) -> list[dict[str, Any]] | None:
+    """The bars on their adjusted closes, open, high and low scaled alike,
+    from the last gap in the adjusted closes on; None when fewer than
+    ``need`` are left."""
+    out: list[dict[str, Any]] = []
+    for bar in sorted(bars, key=lambda b: _time(b["time"])):
         adjusted, close = bar.get("adjusted_close"), float(bar["close"])
         if adjusted is None or float(adjusted) <= 0 or close <= 0:
-            return None
+            out = []
+            continue
         factor = float(adjusted) / close
         scaled = {
             k: float(bar[k]) * factor if bar.get(k) is not None else None
             for k in ("open", "high", "low")
         }
         out.append({**bar, **scaled, "close": float(adjusted)})
-    return out
+    return out if len(out) >= need else None
 
 
 def split_like_jump(bars: list[dict[str, Any]]) -> str | None:

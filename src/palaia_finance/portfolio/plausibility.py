@@ -23,6 +23,7 @@ reference value.
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -174,14 +175,35 @@ def check(
     if reference is None or reference.value <= 0:
         return Check("not_checked")
     change = (price / reference.value - 1.0) * 100.0
-    if abs(change) <= threshold_pct:
-        return Check("ok", reference, change, threshold_pct)
-    factor = confirmed.get(reference.key)
-    if factor is not None and factor > 0:
-        since = (price / (reference.value * factor) - 1.0) * 100.0
-        status: Status = "confirmed" if abs(since) <= threshold_pct else "flagged"
-        return Check(status, reference, change, threshold_pct, since)
-    return Check("flagged", reference, change, threshold_pct)
+    near = abs(change) <= threshold_pct
+    low = confirmed.get(reference.key)
+    if low is not None and low > 0:
+        # The confirmed price is the last one known to be right, so it is what
+        # counts from now on, also for a fall back to the reference value.
+        ratio = price / reference.value
+        since = (ratio / low if ratio >= low else ratio / _next_factor(low)) * 100.0 - 100.0
+        if abs(since) > threshold_pct:
+            return Check("flagged", reference, change, threshold_pct, since)
+        return Check("ok" if near else "confirmed", reference, change, threshold_pct, since)
+    return Check("ok" if near else "flagged", reference, change, threshold_pct)
+
+
+def _step(factor: float) -> float:
+    return 10.0 ** (math.floor(math.log10(factor)) - 2)
+
+
+def coarse_factor(factor: float) -> float:
+    """Price over reference value, cut to three significant digits: near
+    enough to notice the next jump, and no copy of the price."""
+    step = _step(factor)
+    return float(f"{math.floor(factor / step + 1e-9) * step:.3g}")
+
+
+def _next_factor(low: float) -> float:
+    """The upper end of what :func:`coarse_factor` cut to ``low``. Comparing a
+    fall with it and a rise with ``low`` never lets a jump beyond the
+    threshold pass."""
+    return low + _step(low)
 
 
 def trading_days_between(start: date, end: date) -> int:

@@ -91,7 +91,7 @@ def _latest(env: Envelope, limit: int) -> dict[str, Any]:
     left out."""
     bars = env.data["bars"] if env.data else []
     if len(bars) > limit:
-        env.data["bars"] = bars[-limit:]
+        env.data["bars"] = sorted(bars, key=lambda b: str(b["time"]))[-limit:]
         env.warnings.append(
             Warning_(
                 code="truncated",
@@ -291,8 +291,19 @@ class FinanceApp:
         bars = env.data["bars"]
         basis = env.data.get("basis")
         if basis == "as_traded":
-            adjusted = ind.adjust(bars)
+            adjusted = ind.adjust(bars, ind.warmup_bars(request.indicator, params) + 1)
             if adjusted is not None:
+                if len(adjusted) < len(bars):
+                    env.warnings.append(
+                        Warning_(
+                            code="row_dropped",
+                            message=(
+                                f"{len(bars) - len(adjusted)} bar(s) at the start left out: the "
+                                "service has no complete adjusted closes there."
+                            ),
+                            provider=env.provider,
+                        )
+                    )
                 bars, basis = adjusted, "adjusted"
             else:
                 jump = ind.split_like_jump(bars)

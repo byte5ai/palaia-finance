@@ -391,12 +391,17 @@ reading where there was a choice:
   exchange, of the listings a search returns are compared with the stored
   ones. Two different ISINs or WKNs are always two securities. A mere
   resemblance (a symbol without exchange, the same name) books nothing and
-  asks; `separate_instrument` answers that it is another one. Later bookings
+  asks; `separate_instrument` answers that it is another one. A symbol kept
+  through a corporate action names the new security, and a search result on
+  another exchange than the one named is not used. Later bookings
   add missing details; a symbol without exchange is added only to a US ISIN,
   because services take it for a US symbol. A security no service resolved is
   looked up again, after a minute when a limit or an outage was the reason,
-  else after a day. `portfolio_edit_instrument` corrects a stored security
-  and `portfolio_merge_instruments` joins two entries of one.
+  else after a day; not one known by a symbol alone, which can name several
+  companies. `portfolio_edit_instrument` corrects a stored security; when it
+  becomes another one, the former listing and supplied price are dropped.
+  `portfolio_merge_instruments` joins two entries of one, counts a split
+  recorded for both once, and refuses when the quantity held would change.
 - **Cost and result:** a buy's or priced delivery's cost includes its fees
   and taxes; a sale's result is the proceeds less the sale's fees, shared by
   quantity across the closed lots, less their cost. Taxes on a sale are
@@ -419,7 +424,8 @@ reading where there was a choice:
   of trading days lie between its day and today. One from before a split is
   divided by the split's ratio; one from the split's own day that was supplied
   before the split was recorded is not used, because it is unknown on which
-  side it stands.
+  side it stands. Each portfolio goes by the splits recorded in it, and a
+  warning says when they differ. The price's day is the German one.
 - **Plausibility:** default threshold 50 %, warrants and certificates
   150 %. A reference counts only in the price's currency (minor units
   converted). Only security quotes carry a previous close. The last
@@ -429,9 +435,10 @@ reading where there was a choice:
   everything stored before it was recorded or before its date, and every
   transaction booked before it. A confirmation is bound to a hash of the
   reference value it confirmed; a new confirmation replaces the old one. It
-  keeps the confirmed price as a multiple of the reference value with two
+  keeps the confirmed price as a multiple of the reference value with three
   significant digits (never the price, which some services forbid storing) and
-  covers prices within the threshold around it.
+  covers prices within the threshold around it; a fall back to the reference
+  value beyond that is flagged too.
 - **Answer sizes:** `history` covers one year of daily bars unless a start is
   named (five years weekly, 20 monthly, days for intraday), `history` and
   `crypto_history` return at most `limit` bars (500), and `portfolio_list`

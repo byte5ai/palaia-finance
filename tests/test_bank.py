@@ -9,6 +9,7 @@ import json
 import runpy
 import sqlite3
 import urllib.error
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1472,3 +1473,55 @@ async def test_a_position_booked_without_isin_is_compared_or_named(app, monkeypa
     await app.bank.fetch("holdings", "example", ACCOUNT)
     data = (await app.bank.proposals("example", ACCOUNT, 1))["data"]
     assert data["differences"] == [] and data["positions_without_isin"] == []
+
+
+@pytest.mark.anyio
+async def test_a_reused_reference_does_not_hide_another_security(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    app.portfolio.store.add_instrument(kind="security", wkn=ISIN[5:11], symbol="EXA", type="other")
+    await _by_hand(app, instrument_id=1)
+    data = await _synced(app, monkeypatch, transaction())
+    same = data["possible_duplicates"][0]["if_same_booking"]
+    async with Client(create_server(app)) as client:
+        await client.call_tool(same["tool"], same["arguments"])
+    data = await _synced(app, monkeypatch, transaction(isin=OTHER))
+    assert len(data["requires_classification"]) == 1
+
+
+@pytest.mark.anyio
+async def test_the_banks_wkn_connects_a_foreign_security(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    app.portfolio.store.add_instrument(kind="security", wkn="850000", symbol="EXU", type="other")
+    await _by_hand(app, day="2026-01-05", instrument_id=1)
+    foreign = "GB00EXMPLD09"
+    data = await _synced(app, monkeypatch, transaction(isin=foreign, wkn="850000"))
+    (proposal,) = data["booking_proposals"]
+    async with Client(create_server(app)) as client:
+        out = await client.call_tool(proposal["tool"], proposal["arguments"])
+    assert out.structured_content["error"] is None
+    (row,) = app.portfolio.store.instruments()
+    assert (row["isin"], row["wkn"]) == (foreign, "850000")
+
+
+@pytest.mark.anyio
+async def test_another_wkn_is_no_duplicate(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    app.portfolio.store.add_instrument(kind="security", wkn="111111", symbol="EXU", type="other")
+    await _by_hand(app, instrument_id=1)
+    data = await _synced(app, monkeypatch, transaction(isin="GB00EXMPLD09", wkn="222222"))
+    assert len(data["booking_proposals"]) == 1 and data["possible_duplicates"] == []
+
+
+@pytest.mark.anyio
+async def test_as_many_bank_rows_as_possible_find_their_purchase(app, monkeypatch):
+    app.portfolio.store.add_portfolio("Example", None, "EUR", "transactions")
+    app.portfolio.settings = replace(app.portfolio.settings, provisional_match_days=10)
+    ids = [await _by_hand(app, day=day) for day in ("2026-12-01", "2026-12-10")]
+    rows = [transaction(reference=d, date=f"2026-12-{d}") for d in ("10", "20")]
+    data = await _synced(app, monkeypatch, *rows)
+    assert data["booking_proposals"] == []
+    found = {
+        d["if_another_booking"]["bank_reference"]: d["existing_transaction"]["id"]
+        for d in data["possible_duplicates"]
+    }
+    assert found == {"10": ids[0], "20": ids[1]}
